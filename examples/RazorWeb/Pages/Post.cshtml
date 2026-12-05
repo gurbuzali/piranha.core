@@ -4,6 +4,7 @@
     ViewData["Title"] = !string.IsNullOrEmpty(Model.Data.MetaTitle) ? Model.Data.MetaTitle : Model.Data.Title;
     var hasImage = Model.Data.PrimaryImage.HasValue;
     var archive = await WebApp.Api.Pages.GetByIdAsync(Model.Data.BlogId);
+    var related = await WebApp.Api.Posts.GetRelatedAsync<Piranha.Models.PostInfo>(Model.Data.Id, 3);
 }
 @section head {
     @WebApp.MetaTags(Model.Data)
@@ -100,5 +101,20 @@
             }
             @Html.DisplayFor(m => m.Comments)
         </div>
+    }
+    @if (related.Any())
+    {
+        <section class="related-posts container">
+            <h2>Related posts</h2>
+            <ul>
+                @foreach (var post in related)
+                {
+                    <li>
+                        <a href="@post.Permalink">@post.Title</a>
+                        @post.Published.Value.ToShortDateString()
+                    </li>
+                }
+            </ul>
+        </section>
     }
 </main>

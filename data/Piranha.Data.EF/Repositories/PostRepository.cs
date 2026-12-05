@@ -95,6 +95,51 @@ internal class PostRepository : IPostRepository
     }
 
     /// <summary>
+    /// Gets the ids of the posts related to the given post.
+    /// </summary>
+    /// <param name="postId">The post id</param>
+    /// <param name="take">The maximum number of ids to return</param>
+    /// <returns>The ids of the related posts, best match first</returns>
+    public async Task<IEnumerable<Guid>> GetRelated(Guid postId, int take)
+    {
+        var source = await _db.Posts
+            .AsNoTracking()
+            .Where(p => p.Id == postId)
+            .Select(p => new
+            {
+                p.BlogId,
+                p.CategoryId,
+                TagIds = p.Tags.Select(t => t.TagId).ToList()
+            })
+            .FirstOrDefaultAsync()
+            .ConfigureAwait(false);
+
+        if (source == null || take <= 0)
+        {
+            return new List<Guid>();
+        }
+
+        var blogId = source.BlogId;
+        var categoryId = source.CategoryId;
+        var tagIds = source.TagIds;
+        var now = DateTime.Now;
+
+        return await _db.Posts
+            .AsNoTracking()
+            .Where(p => p.BlogId == blogId && p.Id != postId
+                && p.Published != null && p.Published <= now
+                && (p.CategoryId == categoryId || p.Tags.Any(t => tagIds.Contains(t.TagId))))
+            .OrderByDescending(p => p.Tags.Count(t => tagIds.Contains(t.TagId)))
+            .ThenByDescending(p => p.CategoryId == categoryId)
+            .ThenByDescending(p => p.Published)
+            .ThenBy(p => p.Title)
+            .Take(take)
+            .Select(p => p.Id)
+            .ToListAsync()
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>
     /// Gets the available post items for the given site.
     /// </summary>
     /// <param name="siteId">The site id</param>
