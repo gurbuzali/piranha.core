@@ -259,33 +259,6 @@ public static class Seed
 
         await api.Posts.SaveAsync(post3);
 
-        // Add more posts sharing the "Euismod" tag and the "Magna" category (related-posts demo content)
-        var relatedTitles = new[]
-        {
-            "Vestibulum Id Ligula Porta",
-            "Cursus Magna Fringilla",
-            "Parturient Montes Nascetur",
-            "Venenatis Dapibus Elit"
-        };
-        for (var i = 0; i < relatedTitles.Length; i++)
-        {
-            var related = await StandardPost.CreateAsync(api);
-            related.BlogId = blogPage.Id;
-            related.Category = "Magna";
-            related.Tags.Add("Euismod");
-            related.Title = relatedTitles[i];
-            related.MetaDescription = "Integer posuere erat a ante venenatis dapibus posuere velit aliquet.";
-            related.Excerpt = "Cras mattis consectetur purus sit amet fermentum. Donec ullamcorper nulla non metus auctor fringilla.";
-            related.Published = DateTime.Now.AddDays(-(i + 1));
-
-            related.Blocks.Add(new HtmlBlock
-            {
-                Body =
-                    "<p>Praesent commodo cursus magna, vel scelerisque nisl consectetur et. Vestibulum id ligula porta felis euismod semper. Maecenas faucibus mollis interdum.</p>"
-            });
-            await api.Posts.SaveAsync(related);
-        }
-
         var comment = new Piranha.Models.PostComment
         {
             Author = "Håkan Edling",
