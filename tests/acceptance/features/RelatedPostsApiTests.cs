@@ -28,7 +28,7 @@ namespace Piranha.Acceptance.Features
                 RelatedPostSeed.Published("One tag same category newer", Past.AddDays(3), "Category X", "Tag B"),
                 RelatedPostSeed.Published("One tag other category newest", Past.AddDays(4), "Category Y", "Tag A"));
 
-            var outcome = _dsl.RelatedPostTitles(spec);
+            var outcome = _dsl.RelatedPostTitles(spec, take: 10);
 
             Assert.Equal(200, outcome.Status);
             Assert.Equal(

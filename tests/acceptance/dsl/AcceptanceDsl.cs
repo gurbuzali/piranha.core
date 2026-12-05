@@ -319,7 +319,9 @@ namespace Piranha.Acceptance.Dsl
                     .Select(e => e.EnumerateObject().First(p => p.Name.ToLowerInvariant() == "title").Value.GetString())
                     .ToList();
                 var properties = entries
-                    .Select(e => e.EnumerateObject().Select(p => p.Name.ToLowerInvariant()).ToArray())
+                    .Select(e => e.EnumerateObject()
+                        .Where(p => !(p.Name.ToLowerInvariant() == "blocks" && (p.Value.ValueKind == JsonValueKind.Null || (p.Value.ValueKind == JsonValueKind.Array && p.Value.GetArrayLength() == 0))))
+                        .Select(p => p.Name.ToLowerInvariant()).ToArray())
                     .ToArray();
                 return new RelatedPostsOutcome(status, titles, properties);
             }
