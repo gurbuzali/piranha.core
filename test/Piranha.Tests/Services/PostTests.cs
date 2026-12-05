@@ -1161,4 +1161,73 @@ public class PostTests : BaseTestsAsync
         Assert.NotNull(ids);
         Assert.Empty(ids);
     }
+
+    [Fact]
+    public async Task GetRelatedAsyncReturnsPostInfoWithoutBlocksInRepositoryOrder()
+    {
+        await WithRelatedArchives(async (api, a, b) =>
+        {
+            var source = await SaveRelatedPost(api, a, "Source", Day0, "Cat", "t1", "t2");
+            var twoTags = await SaveRelatedPost(api, a, "Two tags", Day0.AddDays(1), "Other", "t1", "t2");
+            var oneTag = await SaveRelatedPost(api, a, "One tag", Day0.AddDays(2), "Other", "t1");
+            foreach (var id in new[] { twoTags, oneTag })
+            {
+                var full = await api.Posts.GetByIdAsync<MyPost>(id);
+                full.Blocks.Add(new Extend.Blocks.TextBlock { Body = "Block " + id });
+                await api.Posts.SaveAsync(full);
+            }
+
+            var expected = (await GetRelatedIds(source, 10)).ToList();
+            var related = (await api.Posts.GetRelatedAsync<Models.PostInfo>(source, 10)).ToList();
+
+            Assert.Equal(2, related.Count);
+            Assert.Equal(expected, related.Select(p => p.Id));
+            Assert.Equal(new[] { twoTags, oneTag }, related.Select(p => p.Id));
+            Assert.All(related, p => Assert.Empty(p.Blocks));
+        });
+    }
+
+    [Fact]
+    public async Task GetRelatedAsyncRespectsTake()
+    {
+        await WithRelatedArchives(async (api, a, b) =>
+        {
+            var source = await SaveRelatedPost(api, a, "Source", Day0, "Cat", "t1");
+            for (var i = 0; i < 4; i++)
+            {
+                await SaveRelatedPost(api, a, "Rel " + i, Day0.AddDays(i + 1), "Cat", "t1");
+            }
+
+            Assert.Equal(3, (await api.Posts.GetRelatedAsync<Models.PostInfo>(source, 3)).Count());
+        });
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public async Task GetRelatedAsyncWithTakeBelowOneIsEmpty(int take)
+    {
+        await WithRelatedArchives(async (api, a, b) =>
+        {
+            var source = await SaveRelatedPost(api, a, "Source", Day0, "Cat", "t1");
+            await SaveRelatedPost(api, a, "Other", Day0.AddDays(1), "Cat", "t1");
+
+            var related = await api.Posts.GetRelatedAsync<Models.PostInfo>(source, take);
+
+            Assert.NotNull(related);
+            Assert.Empty(related);
+        });
+    }
+
+    [Fact]
+    public async Task GetRelatedAsyncOfUnknownPostIsEmpty()
+    {
+        using (var api = CreateApi())
+        {
+            var related = await api.Posts.GetRelatedAsync<Models.PostInfo>(Guid.NewGuid(), 10);
+
+            Assert.NotNull(related);
+            Assert.Empty(related);
+        }
+    }
 }
