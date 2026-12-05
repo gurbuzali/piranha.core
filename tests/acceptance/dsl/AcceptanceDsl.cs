@@ -244,6 +244,19 @@ namespace Piranha.Acceptance.Dsl
             }
         }
 
+        /// <summary>Seeds an archive with a published post in the "Travel" category and requests an address below the archive.</summary>
+        /// <param name="suffix">The part after the archive address, e.g. /no-such-post or /2020/1.</param>
+        /// <returns>What the address answered; a request routing left alone answers 404.</returns>
+        // AC-001
+        public RoutedOutcome ArchiveSubRequest(string suffix)
+        {
+            using (var host = HttpDriver.InProcess(siteRouting: true, echoRoutedRequest: true))
+            {
+                var seeded = SeedArchive(host, new ArchiveSpec(published: 1, category: "Travel"), "sub-" + Guid.NewGuid().ToString("N"));
+                return Request(host, seeded.Permalink + suffix, seeded.Id, null);
+            }
+        }
+
         /// <summary>Seeds an archive that is not published, with a published post, and requests its /rss address as a draft preview.</summary>
         /// <returns>What the address answered, with the seeded archive.</returns>
         // AC-001

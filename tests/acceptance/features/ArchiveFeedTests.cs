@@ -117,7 +117,7 @@ namespace Piranha.Acceptance.Features
             var answer = _dsl.ArchiveRssWithFeedRoutingOff();
 
             Assert.False(answer.IsFeed, "The /rss address was served as a feed although feed routing is off");
-            Assert.True(answer.RoutedAsArchive, "The request did not fall through to the archive route: " + answer.Body);
+            Assert.Equal(404, answer.Status);
         }
 
         // AC-001

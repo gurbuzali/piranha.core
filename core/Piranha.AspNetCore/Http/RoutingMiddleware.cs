@@ -383,6 +383,8 @@ public class RoutingMiddleware : MiddlewareBase
                         bool foundCategory = false;
                         bool foundTag = false;
                         bool foundPage = false;
+                        bool foundMonth = false;
+                        bool isValid = true;
 
                         for (var n = pos; n < segments.Length; n++)
                         {
@@ -420,6 +422,7 @@ public class RoutingMiddleware : MiddlewareBase
                                 {
                                     foundCategory = false;
                                 }
+                                continue;
                             }
 
                             if (foundTag)
@@ -438,60 +441,67 @@ public class RoutingMiddleware : MiddlewareBase
                                 {
                                     foundTag = false;
                                 }
+                                continue;
                             }
 
                             if (foundPage)
                             {
-                                try
+                                if (!int.TryParse(segments[n], out var pageNum) || n < segments.Length - 1)
                                 {
-                                    var pageNum = Convert.ToInt32(segments[n]);
-                                    query.Append("&page=");
-                                    query.Append(pageNum);
-                                    query.Append("&pagenum=");
-                                    query.Append(pageNum);
+                                    // Malformed page number, or segments after it
+                                    isValid = false;
+                                    break;
                                 }
-                                catch
-                                {
-                                    // We don't care about the exception, we just
-                                    // discard malformed input
-                                }
+                                query.Append("&page=");
+                                query.Append(pageNum);
+                                query.Append("&pagenum=");
+                                query.Append(pageNum);
                                 // Page number should always be last, break the loop
+                                foundPage = false;
                                 break;
                             }
 
                             if (!year.HasValue)
                             {
-                                try
+                                if (!int.TryParse(segments[n], out var parsedYear))
                                 {
-                                    year = Convert.ToInt32(segments[n]);
-
-                                    if (year.Value > DateTime.Now.Year)
-                                    {
-                                        year = DateTime.Now.Year;
-                                    }
-                                    query.Append("&year=");
-                                    query.Append(year);
+                                    isValid = false;
+                                    break;
                                 }
-                                catch
+                                year = Math.Min(parsedYear, DateTime.Now.Year);
+                                query.Append("&year=");
+                                query.Append(year);
+                            }
+                            else if (!foundMonth)
+                            {
+                                if (!int.TryParse(segments[n], out var parsedMonth))
                                 {
-                                    // We don't care about the exception, we just
-                                    // discard malformed input
+                                    isValid = false;
+                                    break;
                                 }
+                                foundMonth = true;
+                                query.Append("&month=");
+                                query.Append(Math.Max(Math.Min(parsedMonth, 12), 1));
                             }
                             else
                             {
-                                try
-                                {
-                                    var month = Math.Max(Math.Min(Convert.ToInt32(segments[n]), 12), 1);
-                                    query.Append("&month=");
-                                    query.Append(month);
-                                }
-                                catch
-                                {
-                                    // We don't care about the exception, we just
-                                    // discard malformed input
-                                }
+                                // Nothing valid can follow a month
+                                isValid = false;
+                                break;
                             }
+                        }
+
+                        if (isValid && (foundCategory || foundTag || foundPage))
+                        {
+                            // Dangling "category", "tag" or "page" without a value
+                            isValid = false;
+                        }
+
+                        if (!isValid)
+                        {
+                            // Not a post and not a valid archive parameter, let the request fall through (404)
+                            await _next.Invoke(context);
+                            return;
                         }
                     }
                 }

@@ -134,12 +134,22 @@ namespace Piranha.Acceptance.Drivers
                     {
                         if (siteRouting)
                         {
+                            if (echoRoutedRequest)
+                            {
+                                app.Use(async (context, next) =>
+                                {
+                                    context.Items["requestedPath"] = context.Request.Path.Value;
+                                    await next();
+                                });
+                            }
                             app.UseMiddleware<RoutingMiddleware>();
                             if (echoRoutedRequest)
                             {
                                 app.Run(async context =>
                                 {
-                                    context.Response.StatusCode = 200;
+                                    // A request routing left alone is not answered by the application: 404
+                                    var unrouted = (string)context.Items["requestedPath"] == context.Request.Path.Value;
+                                    context.Response.StatusCode = unrouted ? 404 : 200;
                                     context.Response.ContentType = "text/plain";
                                     await context.Response.WriteAsync(context.Request.Path + context.Request.QueryString.ToString());
                                 });
