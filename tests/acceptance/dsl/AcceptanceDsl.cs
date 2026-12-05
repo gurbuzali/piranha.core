@@ -175,6 +175,123 @@ namespace Piranha.Acceptance.Dsl
         }
 
         /// <summary>
+        /// Seeds the posts of the spec, then asks the related posts endpoint for the titles related to the spec's subject post.
+        /// </summary>
+        /// <param name="spec">The posts to seed.</param>
+        /// <param name="take">The maximum number of related posts to ask for, or null to leave it out.</param>
+        /// <returns>The status and the related post titles in the order returned.</returns>
+        // AC-001
+        // AC-002
+        // AC-003
+        // AC-004
+        // AC-005
+        public RelatedPostsOutcome RelatedPostTitles(RelatedPostsSpec spec, int? take = null) =>
+            RelatedPosts(spec, take);
+
+        /// <summary>
+        /// Seeds the posts of the spec, then asks the related posts endpoint for the subject post and reads the raw entries.
+        /// </summary>
+        /// <param name="spec">The posts to seed.</param>
+        /// <returns>The status, the titles and the property names present on each returned entry.</returns>
+        // AC-006
+        public RelatedPostsOutcome RelatedPostsAsInfo(RelatedPostsSpec spec) => RelatedPosts(spec, null);
+
+        /// <summary>The status the related posts endpoint answers for a post id that no post has.</summary>
+        /// <returns>The HTTP status code.</returns>
+        // AC-007
+        public int RelatedPostsStatusForUnknownPost()
+        {
+            using (var host = HttpDriver.InProcess())
+            {
+                return (int)host.Fetch("/api/post/related/" + Guid.NewGuid()).Observation[HttpDriver.StatusKey];
+            }
+        }
+
+        /// <summary>
+        /// The status the related posts endpoint answers for an existing post and a caller, under the given access configuration.
+        /// </summary>
+        /// <param name="anonymousAllowed">Whether the Web API allows anonymous access.</param>
+        /// <param name="callerHasPermission">Whether the caller holds the post API permission.</param>
+        /// <returns>The status and the number of related posts returned.</returns>
+        // AC-008
+        public (int Status, int Related) RelatedPostsStatusForCaller(bool anonymousAllowed, bool callerHasPermission)
+        {
+            using (var host = HttpDriver.InProcess(anonymousAllowed, callerHasPermission))
+            {
+                var spec = new RelatedPostsSpec(
+                    RelatedPostSeed.Published("Subject", new DateTime(2001, 1, 1), "Category X", "Tag A"),
+                    RelatedPostSeed.Published("Sharer one", new DateTime(2002, 1, 1), "Category X", "Tag A"),
+                    RelatedPostSeed.Published("Sharer two", new DateTime(2003, 1, 1), "Category X"));
+                var outcome = FetchRelated(host, spec, null);
+                return (outcome.Status, outcome.Titles.Count);
+            }
+        }
+
+        private static RelatedPostsOutcome RelatedPosts(RelatedPostsSpec spec, int? take)
+        {
+            using (var host = HttpDriver.InProcess())
+            {
+                return FetchRelated(host, spec, take);
+            }
+        }
+
+        private static RelatedPostsOutcome FetchRelated(HttpDriver host, RelatedPostsSpec spec, int? take)
+        {
+            var archiveIds = new Dictionary<int, Guid>();
+            Guid ArchiveOf(int number)
+            {
+                if (!archiveIds.TryGetValue(number, out var id))
+                {
+                    var created = host.Exec(
+                        HttpDriver.CreateArchiveAction,
+                        new Dictionary<string, object> { ["title"] = "Archive " + number + " " + Guid.NewGuid().ToString("N") });
+                    id = (Guid)created.Observation["archiveId"];
+                    archiveIds[number] = id;
+                }
+                return id;
+            }
+
+            var subjectId = Guid.Empty;
+            foreach (var post in new[] { spec.Subject }.Concat(spec.Others))
+            {
+                var created = host.Exec(
+                    HttpDriver.CreatePostAction,
+                    new Dictionary<string, object>
+                    {
+                        ["archiveId"] = ArchiveOf(post.Archive),
+                        ["title"] = post.Title,
+                        ["published"] = post.PublishedAt,
+                        ["blockText"] = spec.WithBlocks ? "Some text in a content block" : null,
+                        ["category"] = post.Category,
+                        ["tags"] = post.Tags.Count == 0 ? null : post.Tags.ToArray()
+                    });
+                if (post == spec.Subject)
+                {
+                    subjectId = (Guid)created.Observation["postId"];
+                }
+            }
+
+            var result = host.Fetch("/api/post/related/" + subjectId + (take.HasValue ? "?take=" + take.Value : string.Empty));
+            var status = (int)result.Observation[HttpDriver.StatusKey];
+            var body = result.Observation.TryGetValue(HttpDriver.BodyKey, out var b) ? (string)b : string.Empty;
+            if (status != 200)
+            {
+                return new RelatedPostsOutcome(status, new string[0], new string[0][]);
+            }
+            using (var doc = JsonDocument.Parse(body))
+            {
+                var entries = doc.RootElement.EnumerateArray().ToList();
+                var titles = entries
+                    .Select(e => e.EnumerateObject().First(p => p.Name.ToLowerInvariant() == "title").Value.GetString())
+                    .ToList();
+                var properties = entries
+                    .Select(e => e.EnumerateObject().Select(p => p.Name.ToLowerInvariant()).ToArray())
+                    .ToArray();
+                return new RelatedPostsOutcome(status, titles, properties);
+            }
+        }
+
+        /// <summary>
         /// Seeds an archive as described, served at the given address, then requests its feed at <c>&lt;archive-url&gt;/rss</c>.
         /// </summary>
         /// <param name="archive">The archive to seed.</param>
@@ -538,6 +655,115 @@ namespace Piranha.Acceptance.Dsl
 
         /// <summary>Gets the slug of the first published post, or null to derive it from its title.</summary>
         public string PostSlug { get; }
+    }
+
+    /// <summary>One post seeded for a related posts scenario.</summary>
+    public sealed class RelatedPostSeed
+    {
+        private RelatedPostSeed(string title, DateTime? publishedAt, string category, IEnumerable<string> tags, int archive)
+        {
+            Title = title;
+            PublishedAt = publishedAt;
+            Category = category;
+            Tags = tags.ToList();
+            Archive = archive;
+        }
+
+        /// <summary>Gets the title.</summary>
+        public string Title { get; }
+
+        /// <summary>Gets the publication date, or null for a draft.</summary>
+        public DateTime? PublishedAt { get; }
+
+        /// <summary>Gets the category title.</summary>
+        public string Category { get; }
+
+        /// <summary>Gets the tag titles.</summary>
+        public IReadOnlyList<string> Tags { get; }
+
+        /// <summary>Gets the number of the archive the post lives in (1 is the subject's archive).</summary>
+        public int Archive { get; }
+
+        /// <summary>A post published on the given date.</summary>
+        /// <param name="title">The title.</param>
+        /// <param name="date">The publication date.</param>
+        /// <param name="category">The category title.</param>
+        /// <param name="tags">The tag titles.</param>
+        /// <returns>The seed.</returns>
+        public static RelatedPostSeed Published(string title, DateTime date, string category, params string[] tags) =>
+            new RelatedPostSeed(title, date, category, tags, 1);
+
+        /// <summary>A draft post.</summary>
+        /// <param name="title">The title.</param>
+        /// <param name="category">The category title.</param>
+        /// <param name="tags">The tag titles.</param>
+        /// <returns>The seed.</returns>
+        public static RelatedPostSeed Draft(string title, string category, params string[] tags) =>
+            new RelatedPostSeed(title, null, category, tags, 1);
+
+        /// <summary>A post published with a date still to come.</summary>
+        /// <param name="title">The title.</param>
+        /// <param name="category">The category title.</param>
+        /// <param name="tags">The tag titles.</param>
+        /// <returns>The seed.</returns>
+        public static RelatedPostSeed FutureDated(string title, string category, params string[] tags) =>
+            new RelatedPostSeed(title, WebApiTestHost.FarFuture, category, tags, 1);
+
+        /// <summary>The same post, living in another archive.</summary>
+        /// <param name="archive">The archive number.</param>
+        /// <returns>The moved seed.</returns>
+        public RelatedPostSeed InArchive(int archive) => new RelatedPostSeed(Title, PublishedAt, Category, Tags, archive);
+    }
+
+    /// <summary>The posts a related posts scenario starts from: the subject and the other posts.</summary>
+    public sealed class RelatedPostsSpec
+    {
+        /// <summary>Creates a spec.</summary>
+        /// <param name="subject">The post related posts are asked for.</param>
+        /// <param name="others">The other posts to seed.</param>
+        public RelatedPostsSpec(RelatedPostSeed subject, params RelatedPostSeed[] others)
+        {
+            Subject = subject;
+            Others = others;
+        }
+
+        /// <summary>Gets the post related posts are asked for.</summary>
+        public RelatedPostSeed Subject { get; }
+
+        /// <summary>Gets the other seeded posts.</summary>
+        public IReadOnlyList<RelatedPostSeed> Others { get; }
+
+        /// <summary>Gets whether every post carries a content block.</summary>
+        public bool WithBlocks { get; private set; }
+
+        /// <summary>The same spec with a content block on every post.</summary>
+        /// <returns>The spec.</returns>
+        public RelatedPostsSpec WithContentBlocks() =>
+            new RelatedPostsSpec(Subject, Others.ToArray()) { WithBlocks = true };
+    }
+
+    /// <summary>What the related posts endpoint answered.</summary>
+    public sealed class RelatedPostsOutcome
+    {
+        /// <summary>Creates an outcome.</summary>
+        /// <param name="status">The HTTP status.</param>
+        /// <param name="titles">The titles in the order returned.</param>
+        /// <param name="entryProperties">The lower-cased property names of each returned entry.</param>
+        public RelatedPostsOutcome(int status, IReadOnlyList<string> titles, IReadOnlyList<string[]> entryProperties)
+        {
+            Status = status;
+            Titles = titles;
+            EntryProperties = entryProperties;
+        }
+
+        /// <summary>Gets the HTTP status.</summary>
+        public int Status { get; }
+
+        /// <summary>Gets the related post titles in the order returned.</summary>
+        public IReadOnlyList<string> Titles { get; }
+
+        /// <summary>Gets the property names present on each returned entry.</summary>
+        public IReadOnlyList<string[]> EntryProperties { get; }
     }
 
     /// <summary>One entry of a post list response.</summary>
