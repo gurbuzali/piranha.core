@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Xml;
@@ -77,6 +78,39 @@ namespace Piranha.Acceptance.Dsl
             var html = Page(permalink.Groups[1].Value);
             var meta = Regex.Match(html, "<p class=\"post-meta\">(.*?)</p>", RegexOptions.Singleline);
             return (MinutesIn(meta.Value), ExpectedMinutesOf(html));
+        }
+
+        /// <summary>
+        /// Opens the post page of the given slug on the running site and reads its related-posts
+        /// section: the section itself, its "Related posts" heading, and each listed post.
+        /// </summary>
+        /// <param name="postSlug">The slug of the post under /blog.</param>
+        /// <returns>What the page shows of related posts.</returns>
+        // AC-009
+        // AC-010
+        public RelatedPostsPageOutcome PostPageRelatedPosts(string postSlug)
+        {
+            var html = Page("/blog/" + postSlug);
+            var section = Regex.Match(
+                html, "<section[^>]*class=\"[^\"]*\\brelated-posts\\b[^\"]*\"[^>]*>(.*?)</section>", RegexOptions.Singleline);
+            if (!section.Success)
+            {
+                return new RelatedPostsPageOutcome(false, false, new List<RelatedPostItem>());
+            }
+            var inner = section.Groups[1].Value;
+            var heading = Regex.IsMatch(inner, @"<h2[^>]*>\s*Related posts\s*</h2>");
+            var items = Regex.Split(inner, "<li[^>]*>").Skip(1).Select(part =>
+            {
+                var link = Regex.Match(part, "<a[^>]*href=\"([^\"]*)\"[^>]*>(.*?)</a>", RegexOptions.Singleline);
+                var rest = link.Success ? part.Remove(link.Index, link.Length) : part;
+                rest = Regex.Replace(rest, "</li>.*", string.Empty, RegexOptions.Singleline);
+                var date = Regex.Replace(rest, "<[^>]+>", " ");
+                return new RelatedPostItem(
+                    link.Success ? WebUtility.HtmlDecode(Regex.Replace(link.Groups[2].Value, "<[^>]+>", string.Empty)).Trim() : string.Empty,
+                    link.Success ? link.Groups[1].Value : string.Empty,
+                    Regex.Replace(WebUtility.HtmlDecode(date), @"\s+", " ").Trim());
+            }).ToList();
+            return new RelatedPostsPageOutcome(true, heading, items);
         }
 
         /// <summary>
@@ -1066,5 +1100,53 @@ namespace Piranha.Acceptance.Dsl
         /// <returns>The absolute permalink.</returns>
         public string PostUrl(string postTitle) =>
             ArchiveUrl.Substring(0, ArchiveUrl.Length - Archive.Permalink.Length) + Archive.PostPermalink(postTitle);
+    }
+
+    /// <summary>One post listed in the related-posts section of a post page.</summary>
+    public sealed class RelatedPostItem
+    {
+        /// <summary>Creates an item.</summary>
+        /// <param name="title">The link text.</param>
+        /// <param name="href">The link target.</param>
+        /// <param name="date">The publish date text shown beside the link.</param>
+        public RelatedPostItem(string title, string href, string date)
+        {
+            Title = title;
+            Href = href;
+            Date = date;
+        }
+
+        /// <summary>Gets the link text.</summary>
+        public string Title { get; }
+
+        /// <summary>Gets the link target.</summary>
+        public string Href { get; }
+
+        /// <summary>Gets the publish date text shown beside the link (empty when none).</summary>
+        public string Date { get; }
+    }
+
+    /// <summary>What a post page shows of related posts.</summary>
+    public sealed class RelatedPostsPageOutcome
+    {
+        /// <summary>Creates an outcome.</summary>
+        /// <param name="sectionPresent">Whether the related-posts section is on the page.</param>
+        /// <param name="headingPresent">Whether the section carries the "Related posts" heading.</param>
+        /// <param name="items">The posts listed.</param>
+        public RelatedPostsPageOutcome(bool sectionPresent, bool headingPresent, IReadOnlyList<RelatedPostItem> items)
+        {
+            SectionPresent = sectionPresent;
+            HeadingPresent = headingPresent;
+            Items = items;
+        }
+
+        /// <summary>Gets a value indicating whether the related-posts section is on the page.</summary>
+        public bool SectionPresent { get; }
+
+        /// <summary>Gets a value indicating whether the section carries the "Related posts" heading.</summary>
+        public bool HeadingPresent { get; }
+
+        /// <summary>Gets the posts listed.</summary>
+        public IReadOnlyList<RelatedPostItem> Items { get; }
     }
 }
