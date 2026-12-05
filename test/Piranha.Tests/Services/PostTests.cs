@@ -990,4 +990,175 @@ public class PostTests : BaseTestsAsync
             Assert.Equal(new DateTime(2000, 1, 2), entry.Published);
         });
     }
+
+    private static readonly DateTime Day0 = new DateTime(2000, 1, 1);
+
+    private Task<IEnumerable<Guid>> GetRelatedIds(Guid postId, int take)
+    {
+        var repo = new Piranha.Repositories.PostRepository(GetDb(),
+            new Piranha.Services.ContentServiceFactory(new Piranha.Services.ContentFactory(_services)));
+        return repo.GetRelated(postId, take);
+    }
+
+    private static async Task<Guid> SaveRelatedPost(IApi api, Guid archiveId, string title,
+        DateTime? published, string category, params string[] tags)
+    {
+        var post = await MyPost.CreateAsync(api);
+        post.BlogId = archiveId;
+        post.Category = new Models.Taxonomy { Title = category };
+        post.Title = title;
+        post.Published = published;
+        foreach (var tag in tags)
+        {
+            post.Tags.Add(new Models.Taxonomy { Title = tag });
+        }
+        await api.Posts.SaveAsync(post);
+        return post.Id;
+    }
+
+    private async Task<Guid> CreateArchive(IApi api)
+    {
+        var archive = await BlogPage.CreateAsync(api);
+        archive.Id = Guid.NewGuid();
+        archive.SiteId = SITE_ID;
+        archive.Title = "Related archive " + archive.Id;
+        await api.Pages.SaveAsync(archive);
+        return archive.Id;
+    }
+
+    private async Task WithRelatedArchives(Func<IApi, Guid, Guid, Task> action)
+    {
+        using (var api = CreateApi())
+        {
+            var a = await CreateArchive(api);
+            var b = await CreateArchive(api);
+            try
+            {
+                await action(api, a, b);
+            }
+            finally
+            {
+                foreach (var id in new[] { a, b })
+                {
+                    foreach (var post in await api.Posts.GetAllAsync(id))
+                    {
+                        await api.Posts.DeleteAsync(post);
+                    }
+                    await api.Pages.DeleteAsync(id);
+                }
+            }
+        }
+    }
+
+    [Fact]
+    public async Task GetRelatedOrdersBySharedTagsThenCategoryThenDateThenTitle()
+    {
+        await WithRelatedArchives(async (api, a, b) =>
+        {
+            var source = await SaveRelatedPost(api, a, "Source", Day0, "Cat", "t1", "t2");
+            var twoTags = await SaveRelatedPost(api, a, "Two tags", Day0.AddDays(1), "Other", "t1", "t2");
+            var oneTagSameCat = await SaveRelatedPost(api, a, "One tag same cat", Day0.AddDays(2), "Cat", "t1");
+            var oneTagOtherCatNew = await SaveRelatedPost(api, a, "One tag new", Day0.AddDays(9), "Other", "t2");
+            var oneTagOtherCatOld = await SaveRelatedPost(api, a, "One tag old", Day0.AddDays(3), "Other", "t1");
+            var tieB = await SaveRelatedPost(api, a, "B tie", Day0.AddDays(3), "Other", "t2");
+            var tieA = await SaveRelatedPost(api, a, "A tie", Day0.AddDays(3), "Other", "t2");
+
+            var ids = (await GetRelatedIds(source, 10)).ToList();
+
+            Assert.Equal(6, ids.Count);
+            Assert.Equal(twoTags, ids[0]);
+            Assert.Equal(oneTagSameCat, ids[1]);
+            Assert.Equal(oneTagOtherCatNew, ids[2]);
+            // Remaining three tie on tags, category and date: title ascending
+            Assert.Equal(new[] { tieA, oneTagOtherCatOld, tieB }.OrderBy(id =>
+                id == tieA ? "A tie" : id == tieB ? "B tie" : "One tag old"), ids.Skip(3));
+        });
+    }
+
+    [Fact]
+    public async Task GetRelatedPutsCategoryOnlyPostsAfterTagSharingPosts()
+    {
+        await WithRelatedArchives(async (api, a, b) =>
+        {
+            var source = await SaveRelatedPost(api, a, "Source", Day0, "Cat", "t1");
+            var catOnly = await SaveRelatedPost(api, a, "Cat only", Day0.AddDays(50), "Cat");
+            var tagOnly = await SaveRelatedPost(api, a, "Tag only", Day0.AddDays(1), "Other", "t1");
+
+            var ids = (await GetRelatedIds(source, 10)).ToList();
+
+            Assert.Equal(new[] { tagOnly, catOnly }, ids);
+        });
+    }
+
+    [Fact]
+    public async Task GetRelatedStaysInTheSameArchive()
+    {
+        await WithRelatedArchives(async (api, a, b) =>
+        {
+            var source = await SaveRelatedPost(api, a, "Source", Day0, "Cat", "t1");
+            var same = await SaveRelatedPost(api, a, "Same", Day0.AddDays(1), "Cat", "t1");
+            await SaveRelatedPost(api, b, "Elsewhere", Day0.AddDays(2), "Cat", "t1");
+
+            var ids = await GetRelatedIds(source, 10);
+
+            Assert.Equal(new[] { same }, ids);
+        });
+    }
+
+    [Fact]
+    public async Task GetRelatedExcludesSelfDraftsAndFuturePosts()
+    {
+        await WithRelatedArchives(async (api, a, b) =>
+        {
+            var source = await SaveRelatedPost(api, a, "Source", Day0, "Cat", "t1");
+            var ok = await SaveRelatedPost(api, a, "Published", Day0.AddDays(1), "Cat", "t1");
+            await SaveRelatedPost(api, a, "Draft", null, "Cat", "t1");
+            await SaveRelatedPost(api, a, "Scheduled", new DateTime(2999, 1, 1), "Cat", "t1");
+
+            var ids = await GetRelatedIds(source, 10);
+
+            Assert.Equal(new[] { ok }, ids);
+            Assert.DoesNotContain(source, ids);
+        });
+    }
+
+    [Fact]
+    public async Task GetRelatedReturnsExactlyTake()
+    {
+        await WithRelatedArchives(async (api, a, b) =>
+        {
+            var source = await SaveRelatedPost(api, a, "Source", Day0, "Cat", "t1");
+            for (var i = 1; i <= 6; i++)
+            {
+                await SaveRelatedPost(api, a, "Candidate " + i, Day0.AddDays(i), "Cat", "t1");
+            }
+
+            Assert.Equal(4, (await GetRelatedIds(source, 4)).Count());
+            Assert.Equal(6, (await GetRelatedIds(source, 20)).Count());
+        });
+    }
+
+    [Fact]
+    public async Task GetRelatedWithoutMatchesIsEmpty()
+    {
+        await WithRelatedArchives(async (api, a, b) =>
+        {
+            var source = await SaveRelatedPost(api, a, "Source", Day0, "Cat", "t1");
+            await SaveRelatedPost(api, a, "Unrelated", Day0.AddDays(1), "Other", "t9");
+
+            var ids = await GetRelatedIds(source, 10);
+
+            Assert.NotNull(ids);
+            Assert.Empty(ids);
+        });
+    }
+
+    [Fact]
+    public async Task GetRelatedOfUnknownPostIsEmpty()
+    {
+        var ids = await GetRelatedIds(Guid.NewGuid(), 10);
+
+        Assert.NotNull(ids);
+        Assert.Empty(ids);
+    }
 }

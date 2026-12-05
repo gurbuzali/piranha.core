@@ -35,6 +35,19 @@ public interface IPostRepository
     Task<IEnumerable<Guid>> GetPublished(Guid blogId, int index, int pageSize);
 
     /// <summary>
+    /// Gets the ids of the posts related to the specified post, best match first.
+    /// Candidates are published posts (published date set and not in the future)
+    /// of the same archive, excluding the post itself, that share at least one tag
+    /// with it or are in its category. They are ordered by number of shared tags
+    /// descending, then same category first, then published date descending, then
+    /// title ascending. An unknown post id gives an empty list.
+    /// </summary>
+    /// <param name="postId">The post id</param>
+    /// <param name="take">The maximum number of ids to return</param>
+    /// <returns>The ids of the related posts</returns>
+    Task<IEnumerable<Guid>> GetRelated(Guid postId, int take);
+
+    /// <summary>
     /// Gets the available posts for the specified site.
     /// </summary>
     /// <param name="siteId">The site id</param>
