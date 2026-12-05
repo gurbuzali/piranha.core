@@ -20,6 +20,7 @@ public class PostApiController : Controller
 {
     private const int DefaultPageSize = 10;
     private const int MinimumPageSize = 1;
+    private const int DefaultRelatedCount = 3;
 
     private readonly IApi _api;
     private readonly IAuthorizationService _auth;
@@ -149,5 +150,36 @@ public class PostApiController : Controller
         }
 
         return Json(await _api.Posts.GetPublishedAsync<PostInfo>(archiveId, index, pageSize));
+    }
+
+    /// <summary>
+    /// Gets the published posts related to the post with the specified id as
+    /// post info models: same archive, sharing a tag or the category.
+    /// </summary>
+    /// <param name="id">The post id</param>
+    /// <param name="take">The maximum number of posts, 3 if omitted</param>
+    /// <returns>The related post info models</returns>
+    [HttpGet]
+    [Route("related/{id:Guid}")]
+    public virtual async Task<IActionResult> GetRelated(Guid id, int take = DefaultRelatedCount)
+    {
+        if (!Module.AllowAnonymousAccess)
+        {
+            if (!(await _auth.AuthorizeAsync(User, Permissions.Posts)).Succeeded)
+            {
+                return Unauthorized();
+            }
+        }
+
+        if (take < MinimumPageSize)
+        {
+            return BadRequest();
+        }
+
+        if (await _api.Posts.GetByIdAsync<PostInfo>(id) == null)
+        {
+            return NotFound();
+        }
+        return Json(await _api.Posts.GetRelatedAsync<PostInfo>(id, take));
     }
 }

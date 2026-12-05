@@ -50,6 +50,18 @@ public interface IPostService
     Task<IEnumerable<T>> GetPublishedAsync<T>(Guid blogId, int index, int pageSize) where T : PostBase;
 
     /// <summary>
+    /// Gets the published posts related to the post with the specified id: those in
+    /// the same archive sharing at least one tag or the category. Most shared tags
+    /// come first, then same category, then newest first. The post itself, drafts
+    /// and scheduled posts are left out.
+    /// </summary>
+    /// <param name="id">The post id</param>
+    /// <param name="take">The maximum number of posts</param>
+    /// <typeparam name="T">The model type</typeparam>
+    /// <returns>The related posts, empty if there are none or the post is unknown</returns>
+    Task<IEnumerable<T>> GetRelatedAsync<T>(Guid id, int take) where T : PostBase;
+
+    /// <summary>
     /// Gets the available posts for the specified blog.
     /// </summary>
     /// <param name="siteId">The optional site id</param>

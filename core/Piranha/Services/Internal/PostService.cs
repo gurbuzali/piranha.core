@@ -153,6 +153,35 @@ internal sealed class PostService : IPostService
     }
 
     /// <summary>
+    /// Gets the published posts related to the post with the specified id.
+    /// </summary>
+    /// <param name="id">The post id</param>
+    /// <param name="take">The maximum number of posts</param>
+    /// <returns>The related posts</returns>
+    public async Task<IEnumerable<T>> GetRelatedAsync<T>(Guid id, int take) where T : PostBase
+    {
+        var models = new List<T>();
+        if (take < 1)
+        {
+            return models;
+        }
+
+        var posts = await _repo.GetRelated(id, take).ConfigureAwait(false);
+        var pages = new List<PageInfo>();
+
+        foreach (var postId in posts)
+        {
+            var post = await GetByIdAsync<T>(postId, pages).ConfigureAwait(false);
+
+            if (post != null)
+            {
+                models.Add(post);
+            }
+        }
+        return models;
+    }
+
+    /// <summary>
     /// Gets the available posts for the specified blog.
     /// </summary>
     /// <param name="siteId">The optional site id</param>
