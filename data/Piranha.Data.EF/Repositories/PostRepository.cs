@@ -95,6 +95,61 @@ internal class PostRepository : IPostRepository
     }
 
     /// <summary>
+    /// Gets the posts related to the post with the specified id.
+    /// </summary>
+    /// <param name="id">The post id</param>
+    /// <param name="take">The maximum number of posts</param>
+    /// <returns>The ids of the related posts</returns>
+    public async Task<IEnumerable<Guid>> GetRelated(Guid id, int take)
+    {
+        var source = await _db.Posts
+            .AsNoTracking()
+            .Where(p => p.Id == id)
+            .Select(p => new { p.BlogId, p.CategoryId })
+            .FirstOrDefaultAsync()
+            .ConfigureAwait(false);
+
+        if (source == null || take < 1)
+        {
+            return new List<Guid>();
+        }
+
+        var tagIds = await _db.Set<Data.PostTag>()
+            .AsNoTracking()
+            .Where(t => t.PostId == id)
+            .Select(t => t.TagId)
+            .ToListAsync()
+            .ConfigureAwait(false);
+
+        var categoryId = source.CategoryId;
+        var now = DateTime.Now;
+
+        return await _db.Posts
+            .AsNoTracking()
+            .Where(p => p.BlogId == source.BlogId && p.Id != id
+                && p.Published != null && p.Published <= now
+                && (p.CategoryId == categoryId || p.Tags.Any(t => tagIds.Contains(t.TagId))))
+            .Select(p => new
+            {
+                p.Id,
+                p.Published,
+                p.LastModified,
+                p.Title,
+                Shared = p.Tags.Count(t => tagIds.Contains(t.TagId)),
+                SameCategory = p.CategoryId == categoryId ? 1 : 0
+            })
+            .OrderByDescending(p => p.Shared)
+            .ThenByDescending(p => p.SameCategory)
+            .ThenByDescending(p => p.Published)
+            .ThenByDescending(p => p.LastModified)
+            .ThenBy(p => p.Title)
+            .Take(take)
+            .Select(p => p.Id)
+            .ToListAsync()
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>
     /// Gets the available post items for the given site.
     /// </summary>
     /// <param name="siteId">The site id</param>
