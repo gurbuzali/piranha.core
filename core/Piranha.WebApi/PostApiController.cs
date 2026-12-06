@@ -8,7 +8,9 @@
  *
  */
 
+using System.ComponentModel.DataAnnotations;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Piranha.Models;
 
@@ -305,6 +307,89 @@ public class PostApiController : Controller
                 Body = c.Body,
                 Created = c.Created
             }).ToList()
+        });
+    }
+
+    /// <summary>
+    /// Submits a comment to the published post with the specified id.
+    /// Returns 201 with the comment when it is approved, 202 without a
+    /// body when it is held for moderation.
+    /// </summary>
+    /// <param name="postId">The post id</param>
+    /// <param name="request">The comment to submit</param>
+    /// <returns>The created comment or an empty accepted result</returns>
+    [HttpPost]
+    [Route("comments/{postId:Guid}")]
+    public virtual async Task<IActionResult> PostComment(Guid postId, [FromBody] PostCommentRequest request)
+    {
+        if (!Module.AllowAnonymousAccess)
+        {
+            if (!(await _auth.AuthorizeAsync(User, Permissions.Posts)).Succeeded)
+            {
+                return Unauthorized();
+            }
+        }
+
+        if (request == null)
+        {
+            return BadRequest();
+        }
+
+        var post = await _api.Posts.GetByIdAsync<PostInfo>(postId);
+        if (post == null || !post.IsPublished)
+        {
+            return NotFound();
+        }
+
+        if (post.Permissions.Count > 0)
+        {
+            var hidden = await GetHiddenPermissionsAsync();
+            if (post.Permissions.Any(p => hidden.Contains(p)))
+            {
+                return NotFound();
+            }
+        }
+
+        if (!PostCommentRule.AcceptsComments(post))
+        {
+            return StatusCode(StatusCodes.Status403Forbidden);
+        }
+
+        var comment = new PostComment
+        {
+            Author = request.Author,
+            Email = request.Email,
+            Url = request.Url,
+            Body = request.Body,
+            IpAddress = Request.HttpContext.Connection.RemoteIpAddress?.ToString(),
+            UserAgent = Request.Headers["User-Agent"].ToString()
+        };
+
+        try
+        {
+            await _api.Posts.SaveCommentAndVerifyAsync(postId, comment);
+        }
+        catch (ValidationException)
+        {
+            return BadRequest();
+        }
+        catch (CommentsNotAcceptedException)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden);
+        }
+
+        if (!comment.IsApproved)
+        {
+            return StatusCode(StatusCodes.Status202Accepted);
+        }
+
+        return StatusCode(StatusCodes.Status201Created, new PostCommentInfo
+        {
+            Id = comment.Id,
+            Author = comment.Author,
+            Url = comment.Url,
+            Body = comment.Body,
+            Created = comment.Created
         });
     }
 }
