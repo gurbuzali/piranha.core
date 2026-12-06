@@ -8,7 +8,9 @@
  *
  */
 
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.DependencyInjection;
 using Piranha.AspNetCore.Services;
 using Piranha.Models;
 
@@ -59,6 +61,19 @@ public class ArchivePage<T, TPost> : Microsoft.AspNetCore.Mvc.RazorPages.PageMod
     public PostArchive<TPost> Archive { get; set; }
 
     /// <summary>
+    /// Gets/sets the text to search the archive for, bound from the q query parameter.
+    /// </summary>
+    [BindProperty(Name = "q", SupportsGet = true)]
+    public string SearchText { get; set; }
+
+    /// <summary>
+    /// Gets/sets if the archive is shown as a search, bound from the search
+    /// query parameter that the routing sets for the search urls.
+    /// </summary>
+    [BindProperty(Name = "search", SupportsGet = true)]
+    public bool IsSearch { get; set; }
+
+    /// <summary>
     /// Default constructor.
     /// </summary>
     /// <param name="api">The current api</param>
@@ -91,7 +106,15 @@ public class ArchivePage<T, TPost> : Microsoft.AspNetCore.Mvc.RazorPages.PageMod
                 return NotFound();
             }
 
-            Archive = await _api.Archives.GetByIdAsync<TPost>(id, pagenum, category, tag, year, month);
+            if (IsSearch)
+            {
+                Archive = await _api.Archives.SearchAsync<TPost>(id, SearchText, pagenum,
+                    hiddenPermissions: await GetHiddenPermissionsAsync());
+            }
+            else
+            {
+                Archive = await _api.Archives.GetByIdAsync<TPost>(id, pagenum, category, tag, year, month);
+            }
 
             return Page();
         }
@@ -99,5 +122,26 @@ public class ArchivePage<T, TPost> : Microsoft.AspNetCore.Mvc.RazorPages.PageMod
         {
             return Unauthorized();
         }
+    }
+
+    /// <summary>
+    /// Gets the public permissions the current user does not hold. Posts with
+    /// one of them are left out of a search, the same way the model loader
+    /// refuses to load them.
+    /// </summary>
+    /// <returns>The names of the permissions that hide a post from the user</returns>
+    protected virtual async Task<IList<string>> GetHiddenPermissionsAsync()
+    {
+        var auth = HttpContext.RequestServices.GetService<IAuthorizationService>();
+        var hidden = new List<string>();
+
+        foreach (var permission in App.Permissions.GetPublicPermissions().Select(p => p.Name))
+        {
+            if (auth == null || !(await auth.AuthorizeAsync(HttpContext.User, permission)).Succeeded)
+            {
+                hidden.Add(permission);
+            }
+        }
+        return hidden;
     }
 }
