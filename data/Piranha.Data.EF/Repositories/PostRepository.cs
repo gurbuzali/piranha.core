@@ -95,6 +95,67 @@ internal class PostRepository : IPostRepository
     }
 
     /// <summary>
+    /// Searches the published posts of the given blog.
+    /// </summary>
+    /// <param name="blogId">The blog id</param>
+    /// <param name="text">The text to search for</param>
+    /// <param name="index">The zero-based page to fetch</param>
+    /// <param name="pageSize">The page size</param>
+    /// <param name="hiddenPermissions">The optional permissions whose posts are left out</param>
+    /// <returns>The ids of the posts on the page and the number of all matches</returns>
+    public async Task<Models.PostSearchResult<Guid>> SearchPublished(Guid blogId, string text, int index, int pageSize,
+        IEnumerable<string> hiddenPermissions = null)
+    {
+        var result = new Models.PostSearchResult<Guid>();
+        var terms = Models.PostSearch.GetTerms(text);
+        if (terms.Length == 0)
+        {
+            return result;
+        }
+
+        var now = DateTime.Now;
+        var query = _db.Posts
+            .AsNoTracking()
+            .Where(p => p.BlogId == blogId && p.Published != null && p.Published <= now);
+
+        foreach (var term in terms)
+        {
+            var t = term;
+            query = query.Where(p => p.Title.ToLower().Contains(t)
+                || p.Excerpt.ToLower().Contains(t)
+                || p.Category.Title.ToLower().Contains(t)
+                || p.Tags.Any(x => x.Tag.Title.ToLower().Contains(t)));
+        }
+
+        var hidden = hiddenPermissions?.ToList();
+        if (hidden != null && hidden.Count > 0)
+        {
+            query = query.Where(p => !p.Permissions.Any(pp => hidden.Contains(pp.Permission)));
+        }
+
+        result.Total = await query.CountAsync().ConfigureAwait(false);
+
+        // A page whose offset does not fit an int lies beyond any possible last post
+        var offset = (long)index * pageSize;
+        if (offset > int.MaxValue)
+        {
+            return result;
+        }
+
+        result.Posts = await query
+            .OrderByDescending(p => p.Published)
+            .ThenByDescending(p => p.LastModified)
+            .ThenBy(p => p.Title)
+            .Skip((int)offset)
+            .Take(pageSize)
+            .Select(p => p.Id)
+            .ToListAsync()
+            .ConfigureAwait(false);
+
+        return result;
+    }
+
+    /// <summary>
     /// Gets the ids of the posts related to the given post.
     /// </summary>
     /// <param name="postId">The post id</param>

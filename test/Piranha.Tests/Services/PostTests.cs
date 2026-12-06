@@ -1230,4 +1230,217 @@ public class PostTests : BaseTestsAsync
             Assert.Empty(related);
         }
     }
+
+    private const int SearchPageSize = 3;
+
+    private Task<Models.PostSearchResult<Guid>> SearchIds(Guid archiveId, string text, int index = 0,
+        int pageSize = 10, IEnumerable<string> hiddenPermissions = null)
+    {
+        var repo = new Piranha.Repositories.PostRepository(GetDb(),
+            new Piranha.Services.ContentServiceFactory(new Piranha.Services.ContentFactory(_services)));
+        return repo.SearchPublished(archiveId, text, index, pageSize, hiddenPermissions);
+    }
+
+    private static async Task<Guid> SaveSearchPost(IApi api, Guid archiveId, string title, string excerpt = null,
+        DateTime? published = null, string category = "Cat", string[] tags = null, string[] permissions = null)
+    {
+        var post = await MyPost.CreateAsync(api);
+        post.BlogId = archiveId;
+        post.Category = new Models.Taxonomy { Title = category };
+        post.Title = title;
+        post.Excerpt = excerpt;
+        post.Published = published ?? Day0;
+        foreach (var tag in tags ?? Array.Empty<string>())
+        {
+            post.Tags.Add(new Models.Taxonomy { Title = tag });
+        }
+        foreach (var permission in permissions ?? Array.Empty<string>())
+        {
+            post.Permissions.Add(permission);
+        }
+        await api.Posts.SaveAsync(post);
+        return post.Id;
+    }
+
+    [Fact]
+    public async Task SearchPublishedMatchesEveryTermAcrossTitleExcerptCategoryAndTag()
+    {
+        await WithRelatedArchives(async (api, a, b) =>
+        {
+            var titleAndExcerpt = await SaveSearchPost(api, a, "Alpha news", "all about beta");
+            var onlyOneTerm = await SaveSearchPost(api, a, "Alpha only", "nothing else");
+            var categoryAndTag = await SaveSearchPost(api, a, "Plain", category: "Alpha", tags: new[] { "Beta" });
+
+            var result = await SearchIds(a, "alpha beta");
+
+            Assert.Equal(2, result.Total);
+            Assert.Contains(titleAndExcerpt, result.Posts);
+            Assert.Contains(categoryAndTag, result.Posts);
+            Assert.DoesNotContain(onlyOneTerm, result.Posts);
+        });
+    }
+
+    [Fact]
+    public async Task SearchPublishedIgnoresCase()
+    {
+        await WithRelatedArchives(async (api, a, b) =>
+        {
+            var id = await SaveSearchPost(api, a, "Rust Language");
+
+            var result = await SearchIds(a, "RUST");
+
+            Assert.Equal(1, result.Total);
+            Assert.Equal(id, Assert.Single(result.Posts));
+        });
+    }
+
+    [Theory]
+    [InlineData("0%", "Up to 50% off", "Up to 500 off")]
+    [InlineData("a_", "Sa_le", "Sable")]
+    [InlineData("x[", "Index[1]", "Indexed")]
+    public async Task SearchPublishedTreatsLikeWildcardsAsLiteralText(string text, string matching, string other)
+    {
+        await WithRelatedArchives(async (api, a, b) =>
+        {
+            var hit = await SaveSearchPost(api, a, matching);
+            await SaveSearchPost(api, a, other);
+
+            var result = await SearchIds(a, text);
+
+            Assert.Equal(1, result.Total);
+            Assert.Equal(hit, Assert.Single(result.Posts));
+        });
+    }
+
+    [Fact]
+    public async Task SearchPublishedLeavesOutDraftsScheduledOtherArchiveAndHiddenPermissionPosts()
+    {
+        await WithRelatedArchives(async (api, a, b) =>
+        {
+            var visible = await SaveSearchPost(api, a, "Rust visible");
+            var unrestricted = await SaveSearchPost(api, a, "Rust other permission", permissions: new[] { "Allowed" });
+            await SaveSearchPost(api, a, "Rust hidden", permissions: new[] { "Secret" });
+            await SaveSearchPost(api, b, "Rust elsewhere");
+            var draft = await MyPost.CreateAsync(api);
+            draft.BlogId = a;
+            draft.Category = new Models.Taxonomy { Title = "Cat" };
+            draft.Title = "Rust draft";
+            await api.Posts.SaveAsync(draft);
+            await SaveSearchPost(api, a, "Rust scheduled", published: DateTime.Now.AddDays(5));
+
+            var result = await SearchIds(a, "rust", hiddenPermissions: new[] { "Secret" });
+
+            Assert.Equal(2, result.Total);
+            Assert.Contains(visible, result.Posts);
+            Assert.Contains(unrestricted, result.Posts);
+        });
+    }
+
+    [Fact]
+    public async Task SearchPublishedWithoutHiddenPermissionsKeepsPermissionedPosts()
+    {
+        await WithRelatedArchives(async (api, a, b) =>
+        {
+            await SaveSearchPost(api, a, "Rust restricted", permissions: new[] { "Secret" });
+
+            var result = await SearchIds(a, "rust");
+
+            Assert.Equal(1, result.Total);
+        });
+    }
+
+    [Fact]
+    public async Task SearchPublishedOrdersNewestFirstThenByTitle()
+    {
+        await WithRelatedArchives(async (api, a, b) =>
+        {
+            var old = await SaveSearchPost(api, a, "Rust old", published: Day0);
+            var newer = await SaveSearchPost(api, a, "Rust new", published: Day0.AddDays(5));
+            var sameDayB = await SaveSearchPost(api, a, "Rust B", published: Day0.AddDays(2));
+            var sameDayA = await SaveSearchPost(api, a, "Rust A", published: Day0.AddDays(2));
+
+            var result = await SearchIds(a, "rust");
+
+            Assert.Equal(new[] { newer, sameDayA, sameDayB, old }, result.Posts);
+        });
+    }
+
+    [Fact]
+    public async Task SearchPublishedPagesInTheDatabaseAndKeepsTheFullTotal()
+    {
+        await WithRelatedArchives(async (api, a, b) =>
+        {
+            for (var i = 0; i < 7; i++)
+            {
+                await SaveSearchPost(api, a, "Rust " + i, published: Day0.AddDays(i));
+            }
+
+            var first = await SearchIds(a, "rust", 0, SearchPageSize);
+            var last = await SearchIds(a, "rust", 2, SearchPageSize);
+
+            Assert.Equal(7, first.Total);
+            Assert.Equal(SearchPageSize, first.Posts.Count);
+            Assert.Equal(7, last.Total);
+            Assert.Single(last.Posts);
+        });
+    }
+
+    [Fact]
+    public async Task SearchPublishedPastTheLastPageIsEmptyButKeepsTheTotal()
+    {
+        await WithRelatedArchives(async (api, a, b) =>
+        {
+            await SaveSearchPost(api, a, "Rust one");
+            await SaveSearchPost(api, a, "Rust two");
+
+            var result = await SearchIds(a, "rust", 5, SearchPageSize);
+            var overflowing = await SearchIds(a, "rust", int.MaxValue, SearchPageSize);
+
+            Assert.Equal(2, result.Total);
+            Assert.Empty(result.Posts);
+            Assert.Empty(overflowing.Posts);
+        });
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("a")]
+    [InlineData(" a ")]
+    public async Task SearchPublishedWithTextShorterThanTwoCharactersIsEmpty(string text)
+    {
+        await WithRelatedArchives(async (api, a, b) =>
+        {
+            await SaveSearchPost(api, a, "A plain post about a thing");
+
+            var result = await SearchIds(a, text);
+
+            Assert.Equal(0, result.Total);
+            Assert.Empty(result.Posts);
+        });
+    }
+
+    [Fact]
+    public async Task SearchPublishedOfUnknownArchiveIsEmpty()
+    {
+        var result = await SearchIds(Guid.NewGuid(), "rust");
+
+        Assert.Equal(0, result.Total);
+        Assert.Empty(result.Posts);
+    }
+
+    [Theory]
+    [InlineData(null, 0)]
+    [InlineData("", 0)]
+    [InlineData(" a ", 0)]
+    [InlineData("Rust  rust RUST", 1)]
+    [InlineData("  rust language ", 2)]
+    public void PostSearchGetTermsTrimsSplitsLowersAndDropsDuplicates(string text, int expectedTerms)
+    {
+        var terms = Models.PostSearch.GetTerms(text);
+
+        Assert.Equal(expectedTerms, terms.Length);
+        Assert.All(terms, t => Assert.Equal(t.ToLowerInvariant(), t));
+    }
 }

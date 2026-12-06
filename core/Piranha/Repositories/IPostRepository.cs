@@ -35,6 +35,23 @@ public interface IPostRepository
     Task<IEnumerable<Guid>> GetPublished(Guid blogId, int index, int pageSize);
 
     /// <summary>
+    /// Searches the published posts of the specified blog. A post is published when
+    /// it has a published date that is not in the future. A post matches when every
+    /// term of the text (see <see cref="PostSearch.GetTerms"/>) is contained,
+    /// ignoring case, in its title, excerpt, category title or the title of one of
+    /// its tags. Posts carrying one of the hidden permissions are left out. The page
+    /// is ordered newest first. A text shorter than <see cref="PostSearch.MinimumTextLength"/>
+    /// after trimming matches nothing.
+    /// </summary>
+    /// <param name="blogId">The blog id</param>
+    /// <param name="text">The text to search for</param>
+    /// <param name="index">The zero-based page to fetch</param>
+    /// <param name="pageSize">The page size</param>
+    /// <param name="hiddenPermissions">The optional permissions whose posts are left out</param>
+    /// <returns>The ids of the posts on the page and the number of all matches</returns>
+    Task<PostSearchResult<Guid>> SearchPublished(Guid blogId, string text, int index, int pageSize, IEnumerable<string> hiddenPermissions = null);
+
+    /// <summary>
     /// Gets the ids of the posts related to the specified post, best match first.
     /// Candidates are published posts (published date set and not in the future)
     /// of the same archive, excluding the post itself, that share at least one tag
