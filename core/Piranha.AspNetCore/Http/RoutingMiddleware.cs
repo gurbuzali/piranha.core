@@ -27,6 +27,11 @@ namespace Piranha.AspNetCore.Http;
 /// </summary>
 public class RoutingMiddleware : MiddlewareBase
 {
+    /// <summary>
+    /// The url segment after an archive that selects the search of its posts.
+    /// </summary>
+    private const string SearchSegment = "search";
+
     private readonly RoutingOptions _options;
 
     /// <summary>
@@ -393,7 +398,32 @@ public class RoutingMiddleware : MiddlewareBase
                         // With feed routing off, a lone "rss" keeps falling through to the archive
                         bool lenientRss = !_options.UseFeedRouting && IsFeedRequest(context, segments, pos);
 
-                        for (var n = pos; n < segments.Length; n++)
+                        // The search url is "search" or "search/page/<n>", it cannot be combined with
+                        // a category, tag, year or month; any other form is unknown
+                        bool searchRoute = segments.Length > pos && segments[pos] == SearchSegment;
+                        if (searchRoute)
+                        {
+                            var remaining = segments.Length - pos - 1;
+
+                            if (remaining == 0)
+                            {
+                                query.Append("&search=true");
+                            }
+                            else if (remaining == 2 && segments[pos + 1] == "page"
+                                && int.TryParse(segments[pos + 2], NumberStyles.None, CultureInfo.InvariantCulture, out var searchPage))
+                            {
+                                query.Append("&search=true&page=");
+                                query.Append(searchPage);
+                                query.Append("&pagenum=");
+                                query.Append(searchPage);
+                            }
+                            else
+                            {
+                                unknown = true;
+                            }
+                        }
+
+                        for (var n = pos; n < segments.Length && !searchRoute; n++)
                         {
                             // A segment read as a category or tag slug is never an unknown segment
                             bool slug = foundCategory || foundTag;
