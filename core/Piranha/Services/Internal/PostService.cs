@@ -153,6 +153,40 @@ internal sealed class PostService : IPostService
     }
 
     /// <summary>
+    /// Searches the published posts of the specified blog, newest first.
+    /// </summary>
+    /// <param name="blogId">The blog id</param>
+    /// <param name="text">The search text</param>
+    /// <param name="index">The zero-based page to fetch</param>
+    /// <param name="pageSize">The page size</param>
+    /// <param name="hiddenPermissions">Permissions that exclude a post from the result</param>
+    /// <returns>The total number of matches and the posts on the page</returns>
+    public async Task<PostSearchResult<T>> SearchPublishedAsync<T>(Guid blogId, string text, int index, int pageSize, IEnumerable<string> hiddenPermissions = null) where T : PostBase
+    {
+        var result = new PostSearchResult<T> { Posts = new List<T>() };
+
+        if (pageSize < 1 || PostSearch.GetTerms(text).Length == 0)
+        {
+            return result;
+        }
+
+        var found = await _repo.SearchPublished(blogId, text, index, pageSize, hiddenPermissions).ConfigureAwait(false);
+        var pages = new List<PageInfo>();
+
+        result.Total = found.Total;
+        foreach (var postId in found.Posts)
+        {
+            var post = await GetByIdAsync<T>(postId, pages).ConfigureAwait(false);
+
+            if (post != null)
+            {
+                result.Posts.Add(post);
+            }
+        }
+        return result;
+    }
+
+    /// <summary>
     /// Gets the published posts related to the specified post, best match first.
     /// </summary>
     /// <param name="postId">The post id</param>

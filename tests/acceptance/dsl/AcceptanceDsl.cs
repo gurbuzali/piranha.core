@@ -17,6 +17,7 @@ namespace Piranha.Acceptance.Dsl
     public sealed class AcceptanceDsl
     {
         private const string CalculateAction = "Piranha.Models.ReadingTime.Calculate";
+        private const string SearchFieldName = "q";
 
         private readonly IAcceptanceDriver _driver;
         private readonly IAcceptanceDriver _httpDriver;
@@ -111,6 +112,77 @@ namespace Piranha.Acceptance.Dsl
                     Regex.Replace(WebUtility.HtmlDecode(date), @"\s+", " ").Trim());
             }).ToList();
             return new RelatedPostsPageOutcome(true, heading, items);
+        }
+
+        /// <summary>
+        /// Opens the search result page of an archive on the running site and reads what it shows:
+        /// the search form, the result heading with the shown text and number, the post cards,
+        /// the no-match message and the pager links. The result page is expected to carry the
+        /// heading as the first h2 of the main element, and the pager as page-link anchors.
+        /// </summary>
+        /// <param name="archivePath">The site-relative archive path, e.g. /blog.</param>
+        /// <param name="rawQuery">The raw query string without the question mark, e.g. q=a%20b; empty for none.</param>
+        /// <param name="page">The result page to open through /search/page/n, or null for the first.</param>
+        /// <returns>The status and what the page shows.</returns>
+        // AC-006
+        // AC-015
+        // AC-016
+        // AC-017
+        public ArchiveSearchPageOutcome ArchiveSearchPage(string archivePath, string rawQuery, int? page = null)
+        {
+            var path = archivePath + "/search" + (page.HasValue ? "/page/" + page.Value : string.Empty) +
+                (string.IsNullOrEmpty(rawQuery) ? string.Empty : "?" + rawQuery);
+            var result = _httpDriver.Fetch(path);
+            if (!result.Observation.TryGetValue(HttpDriver.StatusKey, out var status))
+            {
+                throw new InvalidOperationException(
+                    "Page " + path + " could not be read: " +
+                    (result.Observation.TryGetValue("error", out var e) ? e : "no response"));
+            }
+            var html = (string)result.Observation[HttpDriver.BodyKey];
+            var main = Regex.Match(html, "<main[^>]*>(.*)</main>", RegexOptions.Singleline);
+            var content = main.Success ? main.Groups[1].Value : html;
+
+            var form = Regex.Match(html, @"<form\b[^>]*>.*?</form>", RegexOptions.Singleline);
+            var formTag = form.Success ? Regex.Match(form.Value, @"<form\b[^>]*>").Value : string.Empty;
+            var field = form.Success
+                ? Regex.Matches(form.Value, @"<input\b[^>]*>").Cast<Match>()
+                    .Select(m => m.Value).FirstOrDefault(t => AttributeOf(t, "name") == SearchFieldName)
+                : null;
+            var submit = form.Success &&
+                Regex.IsMatch(form.Value, "<button\\b[^>]*type=\"submit\"|<input\\b[^>]*type=\"submit\"", RegexOptions.IgnoreCase);
+
+            var heading = Regex.Match(content, "<h2[^>]*>(.*?)</h2>", RegexOptions.Singleline);
+            var headingHtml = heading.Success ? heading.Groups[1].Value : string.Empty;
+            var headingText = Regex.Replace(WebUtility.HtmlDecode(Regex.Replace(headingHtml, "<[^>]+>", " ")), @"\s+", " ").Trim();
+            var count = Regex.Match(headingText, @"\d+");
+            var hrefs = Regex.Matches(content, "<a\\b[^>]*class=\"[^\"]*\\bpage-link\\b[^\"]*\"[^>]*>").Cast<Match>()
+                .Select(m => AttributeOf(m.Value, "href")).ToList();
+
+            return new ArchiveSearchPageOutcome(
+                (int)status,
+                html,
+                new ArchiveSearchForm(
+                    form.Success,
+                    form.Success && AttributeOf(formTag, "method").Equals("get", StringComparison.OrdinalIgnoreCase),
+                    AttributeOf(formTag, "action"),
+                    field != null,
+                    field == null ? string.Empty : AttributeOf(field, "value"),
+                    submit),
+                headingHtml,
+                headingText,
+                count.Success ? int.Parse(count.Value) : (int?)null,
+                Regex.Matches(content, @"<article\b").Count,
+                Regex.IsMatch(content, "No posts matched", RegexOptions.IgnoreCase),
+                hrefs,
+                Regex.Matches(content, @"<article\b.*?<h3[^>]*>(.*?)</h3>", RegexOptions.Singleline).Cast<Match>()
+                    .Select(m => WebUtility.HtmlDecode(m.Groups[1].Value).Trim()).ToList());
+        }
+
+        private static string AttributeOf(string tag, string name)
+        {
+            var m = Regex.Match(tag, "\\s" + name + "=\"([^\"]*)\"", RegexOptions.IgnoreCase);
+            return m.Success ? m.Groups[1].Value : string.Empty;
         }
 
         /// <summary>
@@ -259,6 +331,146 @@ namespace Piranha.Acceptance.Dsl
                 var outcome = FetchRelated(host, spec, null);
                 return (outcome.Status, outcome.Titles.Count);
             }
+        }
+
+        /// <summary>
+        /// Seeds the posts of the spec, then searches the spec's first archive through the search endpoint.
+        /// </summary>
+        /// <param name="archive">The posts to seed; the first archive is the one searched.</param>
+        /// <param name="text">The search text, or null to leave <c>q</c> out.</param>
+        /// <param name="index">The zero-based page, or null to leave it out.</param>
+        /// <param name="pageSize">The page length, or null to leave it out.</param>
+        /// <returns>The status, the total of matches, the titles of the page in the order returned and whether any returned post carries blocks.</returns>
+        // AC-001
+        // AC-002
+        // AC-003
+        // AC-004
+        // AC-005
+        // AC-007
+        // AC-008
+        // AC-018
+        public SearchOutcome SearchArchivePosts(SearchSpec archive, string text, int? index = null, int? pageSize = null)
+        {
+            using (var host = HttpDriver.InProcess())
+            {
+                var seeded = SeedSearch(host, archive);
+                var query = new List<string>();
+                if (text != null)
+                {
+                    query.Add("q=" + Uri.EscapeDataString(text));
+                }
+                if (index.HasValue)
+                {
+                    query.Add("index=" + index.Value);
+                }
+                if (pageSize.HasValue)
+                {
+                    query.Add("pageSize=" + pageSize.Value);
+                }
+                var path = "/api/post/search/" + seeded.ArchiveId + (query.Count > 0 ? "?" + string.Join("&", query) : string.Empty);
+                var result = host.Fetch(path);
+                var status = (int)result.Observation[HttpDriver.StatusKey];
+                var body = result.Observation.TryGetValue(HttpDriver.BodyKey, out var b) ? (string)b : string.Empty;
+                if (status != 200)
+                {
+                    return new SearchOutcome(status, 0, new string[0], false);
+                }
+                using (var doc = JsonDocument.Parse(body))
+                {
+                    var total = doc.RootElement.EnumerateObject().First(p => p.Name.ToLowerInvariant() == "total").Value.GetInt32();
+                    var posts = doc.RootElement.EnumerateObject().First(p => p.Name.ToLowerInvariant() == "posts").Value.EnumerateArray().ToList();
+                    var titles = posts
+                        .Select(e => e.EnumerateObject().First(p => p.Name.ToLowerInvariant() == "title").Value.GetString())
+                        .ToList();
+                    var anyBlocks = posts.Any(e => e.EnumerateObject().Any(p =>
+                        p.Name.ToLowerInvariant() == "blocks" &&
+                        p.Value.ValueKind != JsonValueKind.Null &&
+                        !(p.Value.ValueKind == JsonValueKind.Array && p.Value.GetArrayLength() == 0)));
+                    return new SearchOutcome(status, total, titles, anyBlocks);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Seeds the posts of the spec, then requests the given path and query of the Web API as written.
+        /// The tokens <c>{archiveId}</c> (the spec's first archive) and <c>{postId}</c> (its first post, an id no archive has) are replaced by ids.
+        /// </summary>
+        /// <param name="archive">The posts to seed.</param>
+        /// <param name="rawPathAndQuery">The path and query, e.g. /api/post/search/{archiveId}?q=a.</param>
+        /// <returns>The HTTP status code.</returns>
+        // AC-009
+        public int SearchStatusForRequest(SearchSpec archive, string rawPathAndQuery)
+        {
+            using (var host = HttpDriver.InProcess())
+            {
+                var seeded = SeedSearch(host, archive);
+                var path = rawPathAndQuery
+                    .Replace("{archiveId}", seeded.ArchiveId.ToString())
+                    .Replace("{postId}", seeded.FirstPostId.ToString());
+                return (int)host.Fetch(path).Observation[HttpDriver.StatusKey];
+            }
+        }
+
+        /// <summary>
+        /// The statuses the search endpoint and the post list endpoint answer the same caller for an existing archive, under the given access configuration.
+        /// </summary>
+        /// <param name="anonymousAllowed">Whether the Web API allows anonymous access.</param>
+        /// <param name="callerHasPermission">Whether the caller holds the post API permission.</param>
+        /// <returns>The status of <c>search/</c> and of <c>list/</c>.</returns>
+        // AC-010
+        public (int Search, int List) SearchStatusForCaller(bool anonymousAllowed, bool callerHasPermission)
+        {
+            using (var host = HttpDriver.InProcess(anonymousAllowed, callerHasPermission))
+            {
+                var seeded = SeedSearch(host, new SearchSpec(
+                    RelatedPostSeed.Published("Rust one", new DateTime(2001, 1, 1), "News"),
+                    RelatedPostSeed.Published("Rust two", new DateTime(2002, 1, 1), "News")));
+                var search = host.Fetch("/api/post/search/" + seeded.ArchiveId + "?q=rust");
+                var list = host.Fetch("/api/post/list/" + seeded.ArchiveId);
+                return ((int)search.Observation[HttpDriver.StatusKey], (int)list.Observation[HttpDriver.StatusKey]);
+            }
+        }
+
+        private static SeededSearch SeedSearch(HttpDriver host, SearchSpec spec)
+        {
+            var archiveIds = new Dictionary<int, Guid>();
+            Guid ArchiveOf(int number)
+            {
+                if (!archiveIds.TryGetValue(number, out var id))
+                {
+                    var created = host.Exec(
+                        HttpDriver.CreateArchiveAction,
+                        new Dictionary<string, object> { ["title"] = "Search archive " + number + " " + Guid.NewGuid().ToString("N") });
+                    id = (Guid)created.Observation["archiveId"];
+                    archiveIds[number] = id;
+                }
+                return id;
+            }
+
+            var firstArchive = ArchiveOf(1);
+            var firstPost = Guid.Empty;
+            foreach (var post in spec.Posts)
+            {
+                var created = host.Exec(
+                    HttpDriver.CreatePostAction,
+                    new Dictionary<string, object>
+                    {
+                        ["archiveId"] = ArchiveOf(post.Archive),
+                        ["title"] = post.Title,
+                        ["published"] = post.PublishedAt,
+                        ["blockText"] = spec.WithBlocks ? "Some text in a content block" : null,
+                        ["excerpt"] = post.Excerpt,
+                        ["category"] = post.Category,
+                        ["tags"] = post.Tags.Count == 0 ? null : post.Tags.ToArray(),
+                        ["permission"] = post.Permission,
+                        ["slug"] = post.Slug
+                    });
+                if (firstPost == Guid.Empty)
+                {
+                    firstPost = (Guid)created.Observation["postId"];
+                }
+            }
+            return new SeededSearch(firstArchive, firstPost);
         }
 
         private static RelatedPostsOutcome RelatedPosts(RelatedPostsSpec spec, int? take)
@@ -696,13 +908,16 @@ namespace Piranha.Acceptance.Dsl
     /// <summary>One post seeded for a related posts scenario.</summary>
     public sealed class RelatedPostSeed
     {
-        private RelatedPostSeed(string title, DateTime? publishedAt, string category, IEnumerable<string> tags, int archive)
+        private RelatedPostSeed(string title, DateTime? publishedAt, string category, IEnumerable<string> tags, int archive, string excerpt = null, string permission = null, string slug = null)
         {
             Title = title;
             PublishedAt = publishedAt;
             Category = category;
             Tags = tags.ToList();
             Archive = archive;
+            Excerpt = excerpt;
+            Permission = permission;
+            Slug = slug;
         }
 
         /// <summary>Gets the title.</summary>
@@ -719,6 +934,15 @@ namespace Piranha.Acceptance.Dsl
 
         /// <summary>Gets the number of the archive the post lives in (1 is the subject's archive).</summary>
         public int Archive { get; }
+
+        /// <summary>Gets the excerpt, or null for none.</summary>
+        public string Excerpt { get; }
+
+        /// <summary>Gets the public permission the post requires, or null for none.</summary>
+        public string Permission { get; }
+
+        /// <summary>Gets the slug, or null to derive it from the title.</summary>
+        public string Slug { get; }
 
         /// <summary>A post published on the given date.</summary>
         /// <param name="title">The title.</param>
@@ -748,7 +972,22 @@ namespace Piranha.Acceptance.Dsl
         /// <summary>The same post, living in another archive.</summary>
         /// <param name="archive">The archive number.</param>
         /// <returns>The moved seed.</returns>
-        public RelatedPostSeed InArchive(int archive) => new RelatedPostSeed(Title, PublishedAt, Category, Tags, archive);
+        public RelatedPostSeed InArchive(int archive) => new RelatedPostSeed(Title, PublishedAt, Category, Tags, archive, Excerpt, Permission, Slug);
+
+        /// <summary>The same post with an excerpt.</summary>
+        /// <param name="excerpt">The excerpt.</param>
+        /// <returns>The seed with the excerpt.</returns>
+        public RelatedPostSeed WithExcerpt(string excerpt) => new RelatedPostSeed(Title, PublishedAt, Category, Tags, Archive, excerpt, Permission, Slug);
+
+        /// <summary>The same post requiring a public permission.</summary>
+        /// <param name="permission">The permission, e.g. <see cref="WebApiTestHost.MembersPermission"/>.</param>
+        /// <returns>The seed with the permission.</returns>
+        public RelatedPostSeed WithPermission(string permission) => new RelatedPostSeed(Title, PublishedAt, Category, Tags, Archive, Excerpt, permission, Slug);
+
+        /// <summary>The same post with an explicit slug.</summary>
+        /// <param name="slug">The slug.</param>
+        /// <returns>The seed with the slug.</returns>
+        public RelatedPostSeed WithSlug(string slug) => new RelatedPostSeed(Title, PublishedAt, Category, Tags, Archive, Excerpt, Permission, slug);
     }
 
     /// <summary>The posts a related posts scenario starts from: the subject and the other posts.</summary>
@@ -800,6 +1039,75 @@ namespace Piranha.Acceptance.Dsl
 
         /// <summary>Gets the property names present on each returned entry.</summary>
         public IReadOnlyList<string[]> EntryProperties { get; }
+    }
+
+    /// <summary>The posts a search scenario starts from; the posts of archive 1 are the ones searched.</summary>
+    public sealed class SearchSpec
+    {
+        /// <summary>Creates a spec.</summary>
+        /// <param name="posts">The posts to seed; <see cref="RelatedPostSeed.InArchive"/> moves one to another archive.</param>
+        public SearchSpec(params RelatedPostSeed[] posts)
+        {
+            Posts = posts;
+        }
+
+        /// <summary>Gets the seeded posts.</summary>
+        public IReadOnlyList<RelatedPostSeed> Posts { get; }
+
+        /// <summary>Gets whether every post carries a content block.</summary>
+        public bool WithBlocks { get; private set; }
+
+        /// <summary>The same spec with a content block on every post.</summary>
+        /// <returns>The spec.</returns>
+        public SearchSpec WithContentBlocks() => new SearchSpec(Posts.ToArray()) { WithBlocks = true };
+    }
+
+    /// <summary>The ids a search scenario seeded.</summary>
+    public sealed class SeededSearch
+    {
+        /// <summary>Creates the record.</summary>
+        /// <param name="archiveId">The id of the searched archive.</param>
+        /// <param name="firstPostId">The id of the first seeded post.</param>
+        public SeededSearch(Guid archiveId, Guid firstPostId)
+        {
+            ArchiveId = archiveId;
+            FirstPostId = firstPostId;
+        }
+
+        /// <summary>Gets the id of the searched archive.</summary>
+        public Guid ArchiveId { get; }
+
+        /// <summary>Gets the id of the first seeded post.</summary>
+        public Guid FirstPostId { get; }
+    }
+
+    /// <summary>What the search endpoint answered.</summary>
+    public sealed class SearchOutcome
+    {
+        /// <summary>Creates an outcome.</summary>
+        /// <param name="status">The HTTP status.</param>
+        /// <param name="total">The total number of matches.</param>
+        /// <param name="titles">The titles of the page in the order returned.</param>
+        /// <param name="anyPostHasBlocks">Whether any returned post carries block content.</param>
+        public SearchOutcome(int status, int total, IReadOnlyList<string> titles, bool anyPostHasBlocks)
+        {
+            Status = status;
+            Total = total;
+            Titles = titles;
+            AnyPostHasBlocks = anyPostHasBlocks;
+        }
+
+        /// <summary>Gets the HTTP status.</summary>
+        public int Status { get; }
+
+        /// <summary>Gets the total number of matches.</summary>
+        public int Total { get; }
+
+        /// <summary>Gets the titles of the page in the order returned.</summary>
+        public IReadOnlyList<string> Titles { get; }
+
+        /// <summary>Gets whether any returned post carries block content.</summary>
+        public bool AnyPostHasBlocks { get; }
     }
 
     /// <summary>One entry of a post list response.</summary>
@@ -974,18 +1282,24 @@ namespace Piranha.Acceptance.Dsl
         {
             get
             {
-                var at = Body.IndexOf('?');
+                var echoed = Body.Split('\n')[0];
+                var at = echoed.IndexOf('?');
                 return at < 0
                     ? new Dictionary<string, string>()
-                    : Body.Substring(at + 1).Split('&', StringSplitOptions.RemoveEmptyEntries)
+                    : echoed.Substring(at + 1).Split('&', StringSplitOptions.RemoveEmptyEntries)
                         .Select(p => p.Split('=', 2))
                         .GroupBy(p => p[0])
                         .ToDictionary(g => g.Key, g => g.Last().Length > 1 ? g.Last()[1] : string.Empty);
             }
         }
 
+        /// <summary>Gets whether the routing middleware marked the request as a search (an item of the request, never a query value).</summary>
+        public bool IsSearchRoute => Body.Contains("\n" + WebApiTestHost.SearchRouteEcho, StringComparison.Ordinal);
+
         /// <summary>Gets whether the request was routed as the archive page itself.</summary>
-        public bool RoutedAsArchive => Body.StartsWith("/archive?id=" + ArchiveId, StringComparison.Ordinal);
+        public bool RoutedAsArchive =>
+            Body.StartsWith("/archive?", StringComparison.Ordinal)
+            && Query.TryGetValue("id", out var id) && id == ArchiveId.ToString();
 
         /// <summary>Gets whether the request was routed as the post named rss.</summary>
         public bool RoutedAsPost => PostId.HasValue && Body.StartsWith("/post?id=" + PostId.Value, StringComparison.Ordinal);
@@ -1150,5 +1464,106 @@ namespace Piranha.Acceptance.Dsl
 
         /// <summary>Gets the posts listed.</summary>
         public IReadOnlyList<RelatedPostItem> Items { get; }
+    }
+
+    /// <summary>The search form found on an archive page.</summary>
+    public sealed class ArchiveSearchForm
+    {
+        /// <summary>Creates a form description.</summary>
+        /// <param name="present">Whether the page has a form.</param>
+        /// <param name="isGet">Whether the form submits with GET.</param>
+        /// <param name="action">The raw action attribute.</param>
+        /// <param name="hasTextField">Whether the form has a text field named q.</param>
+        /// <param name="fieldValue">The raw (still HTML-encoded) value attribute of that field.</param>
+        /// <param name="hasSubmit">Whether the form has a submit button.</param>
+        public ArchiveSearchForm(bool present, bool isGet, string action, bool hasTextField, string fieldValue, bool hasSubmit)
+        {
+            Present = present;
+            IsGet = isGet;
+            Action = action;
+            HasTextField = hasTextField;
+            FieldValue = fieldValue;
+            HasSubmit = hasSubmit;
+        }
+
+        /// <summary>Gets a value indicating whether the page has a form.</summary>
+        public bool Present { get; }
+
+        /// <summary>Gets a value indicating whether the form submits with GET.</summary>
+        public bool IsGet { get; }
+
+        /// <summary>Gets the raw action attribute.</summary>
+        public string Action { get; }
+
+        /// <summary>Gets a value indicating whether the form has a text field named q.</summary>
+        public bool HasTextField { get; }
+
+        /// <summary>Gets the raw (still HTML-encoded) value attribute of the text field.</summary>
+        public string FieldValue { get; }
+
+        /// <summary>Gets a value indicating whether the form has a submit button.</summary>
+        public bool HasSubmit { get; }
+    }
+
+    /// <summary>What an archive search page shows.</summary>
+    public sealed class ArchiveSearchPageOutcome
+    {
+        /// <summary>Creates an outcome.</summary>
+        /// <param name="status">The HTTP status.</param>
+        /// <param name="body">The raw HTML.</param>
+        /// <param name="form">The search form.</param>
+        /// <param name="headingHtml">The raw inner HTML of the result heading (empty when none).</param>
+        /// <param name="headingText">The decoded text of the result heading.</param>
+        /// <param name="shownCount">The first number in the heading, or null.</param>
+        /// <param name="cardCount">The number of post cards.</param>
+        /// <param name="noMatchMessage">Whether the page says that no post matched.</param>
+        /// <param name="pagerHrefs">The raw hrefs of the pager links.</param>
+        /// <param name="cardTitles">The decoded titles of the post cards.</param>
+        public ArchiveSearchPageOutcome(
+            int status, string body, ArchiveSearchForm form, string headingHtml, string headingText,
+            int? shownCount, int cardCount, bool noMatchMessage, IReadOnlyList<string> pagerHrefs,
+            IReadOnlyList<string> cardTitles)
+        {
+            CardTitles = cardTitles;
+            Status = status;
+            Body = body;
+            Form = form;
+            HeadingHtml = headingHtml;
+            HeadingText = headingText;
+            ShownCount = shownCount;
+            CardCount = cardCount;
+            NoMatchMessage = noMatchMessage;
+            PagerHrefs = pagerHrefs;
+        }
+
+        /// <summary>Gets the HTTP status.</summary>
+        public int Status { get; }
+
+        /// <summary>Gets the raw HTML.</summary>
+        public string Body { get; }
+
+        /// <summary>Gets the search form.</summary>
+        public ArchiveSearchForm Form { get; }
+
+        /// <summary>Gets the raw inner HTML of the result heading.</summary>
+        public string HeadingHtml { get; }
+
+        /// <summary>Gets the decoded text of the result heading.</summary>
+        public string HeadingText { get; }
+
+        /// <summary>Gets the first number in the heading, or null.</summary>
+        public int? ShownCount { get; }
+
+        /// <summary>Gets the number of post cards.</summary>
+        public int CardCount { get; }
+
+        /// <summary>Gets a value indicating whether the page says that no post matched.</summary>
+        public bool NoMatchMessage { get; }
+
+        /// <summary>Gets the raw hrefs of the pager links.</summary>
+        public IReadOnlyList<string> PagerHrefs { get; }
+
+        /// <summary>Gets the decoded titles of the post cards, in page order.</summary>
+        public IReadOnlyList<string> CardTitles { get; }
     }
 }

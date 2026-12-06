@@ -393,6 +393,32 @@ public class RoutingMiddleware : MiddlewareBase
                         // With feed routing off, a lone "rss" keeps falling through to the archive
                         bool lenientRss = !_options.UseFeedRouting && IsFeedRequest(context, segments, pos);
 
+                        // A search url is "search" alone or "search/page/<n>"; the search text
+                        // stays on the request query string. Anything else after "search" is unknown
+                        if (segments.Length > pos && segments[pos] == SearchSegment)
+                        {
+                            context.Items[SearchRouteItemKey] = true;
+
+                            if (segments.Length > pos + 1)
+                            {
+                                if (segments.Length == pos + 3 && segments[pos + 1] == "page"
+                                    && int.TryParse(segments[pos + 2], out var searchPage))
+                                {
+                                    query.Append("&page=");
+                                    query.Append(searchPage);
+                                    query.Append("&pagenum=");
+                                    query.Append(searchPage);
+                                }
+                                else
+                                {
+                                    unknown = true;
+                                }
+                            }
+
+                            // The search url has been handled, so the parameter loop has nothing left to read
+                            pos = segments.Length;
+                        }
+
                         for (var n = pos; n < segments.Length; n++)
                         {
                             // A segment read as a category or tag slug is never an unknown segment
@@ -567,6 +593,17 @@ public class RoutingMiddleware : MiddlewareBase
         }
         await _next.Invoke(context);
     }
+
+    /// <summary>
+    /// The url segment after an archive that selects the search of its posts.
+    /// </summary>
+    private const string SearchSegment = "search";
+
+    /// <summary>
+    /// The <see cref="HttpContext.Items"/> key the middleware sets to true when it routes a
+    /// search url. It is not part of the query string, so a client cannot supply it.
+    /// </summary>
+    public const string SearchRouteItemKey = "Piranha.ArchiveSearchRoute";
 
     /// <summary>
     /// Checks the user against the public permissions of a content item, the

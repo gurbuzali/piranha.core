@@ -35,6 +35,19 @@ public interface IPostRepository
     Task<IEnumerable<Guid>> GetPublished(Guid blogId, int index, int pageSize);
 
     /// <summary>
+    /// Searches the published posts of the specified blog, newest first. Every term of
+    /// the text must occur in the title, excerpt, category title or a tag title of a post.
+    /// Text shorter than <see cref="PostSearch.MinimumTextLength"/> matches nothing.
+    /// </summary>
+    /// <param name="blogId">The blog id</param>
+    /// <param name="text">The search text</param>
+    /// <param name="index">The zero-based page to fetch</param>
+    /// <param name="pageSize">The page size</param>
+    /// <param name="hiddenPermissions">Permissions that exclude a post from the result</param>
+    /// <returns>The total number of matches and the ids of the posts on the page</returns>
+    Task<PostSearchResult<Guid>> SearchPublished(Guid blogId, string text, int index, int pageSize, IEnumerable<string> hiddenPermissions = null);
+
+    /// <summary>
     /// Gets the ids of the posts related to the specified post, best match first.
     /// Candidates are published posts (published date set and not in the future)
     /// of the same archive, excluding the post itself, that share at least one tag
