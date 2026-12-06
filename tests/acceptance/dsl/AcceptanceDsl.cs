@@ -985,7 +985,9 @@ namespace Piranha.Acceptance.Dsl
         }
 
         /// <summary>Gets whether the request was routed as the archive page itself.</summary>
-        public bool RoutedAsArchive => Body.StartsWith("/archive?id=" + ArchiveId, StringComparison.Ordinal);
+        public bool RoutedAsArchive =>
+            Body.StartsWith("/archive?", StringComparison.Ordinal)
+            && Query.TryGetValue("id", out var id) && id == ArchiveId.ToString();
 
         /// <summary>Gets whether the request was routed as the post named rss.</summary>
         public bool RoutedAsPost => PostId.HasValue && Body.StartsWith("/post?id=" + PostId.Value, StringComparison.Ordinal);
