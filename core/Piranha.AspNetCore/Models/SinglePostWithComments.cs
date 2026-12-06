@@ -21,6 +21,8 @@ namespace Piranha.AspNetCore.Models;
 /// <typeparam name="T">The post type</typeparam>
 public class SinglePostWithComments<T> : SinglePost<T> where T : PostBase
 {
+    private const string CommentHeldKey = "CommentHeld";
+
     /// <summary>
     /// Gets/sets the available comments.
     /// </summary>
@@ -55,6 +57,32 @@ public class SinglePostWithComments<T> : SinglePost<T> where T : PostBase
     public string CommentBody { get; set; }
 
     /// <summary>
+    /// Gets/sets if the comment that was just submitted is held for
+    /// approval. Read once from <c>TempData["CommentHeld"]</c> in
+    /// <see cref="OnGet"/>.
+    /// </summary>
+    public bool IsCommentHeld { get; set; }
+
+    /// <summary>
+    /// Gets the TempData of the request, or null when none is available
+    /// (for example a page model built without a request context).
+    /// </summary>
+    private Microsoft.AspNetCore.Mvc.ViewFeatures.ITempDataDictionary SafeTempData
+    {
+        get
+        {
+            try
+            {
+                return TempData;
+            }
+            catch (Exception ex) when (ex is NullReferenceException || ex is InvalidOperationException)
+            {
+                return null;
+            }
+        }
+    }
+
+    /// <summary>
     /// Default constructor.
     /// </summary>
     /// <param name="api">The current api</param>
@@ -70,6 +98,12 @@ public class SinglePostWithComments<T> : SinglePost<T> where T : PostBase
     {
         var result = await base.OnGet(id, draft);
 
+        if (SafeTempData is { } tempData && tempData.ContainsKey(CommentHeldKey))
+        {
+            IsCommentHeld = true;
+            tempData.Remove(CommentHeldKey);
+        }
+
         if (Data != null)
         {
             Comments = await _api.Posts.GetAllCommentsAsync(Data.Id);
@@ -78,16 +112,26 @@ public class SinglePostWithComments<T> : SinglePost<T> where T : PostBase
     }
 
     /// <summary>
-    /// Gets the model data.
+    /// Saves a comment submitted from the web application. A post that does
+    /// not accept comments (unpublished, disabled or closed) is refused with 403
+    /// and nothing is saved. A comment that is held for approval sets
+    /// <c>TempData["CommentHeld"]</c> for the next <see cref="OnGet"/>.
     /// </summary>
     /// <param name="id">The requested model id</param>
     /// <param name="draft">If the draft should be fetched</param>
     public virtual async Task<IActionResult> OnPostSaveComment(Guid id, bool draft = false)
     {
+        var post = await _api.Posts.GetByIdAsync<PostInfo>(id);
+
+        if (!PostCommentRule.AcceptsComments(post))
+        {
+            return StatusCode(403);
+        }
+
         // Create the comment
         var comment = new PostComment
         {
-            IpAddress = Request.HttpContext.Connection.RemoteIpAddress.ToString(),
+            IpAddress = Request.HttpContext.Connection.RemoteIpAddress?.ToString(),
             UserAgent = Request.Headers.ContainsKey("User-Agent") ? Request.Headers["User-Agent"].ToString() : "",
             Author = CommentAuthor,
             Email = CommentEmail,
@@ -95,7 +139,19 @@ public class SinglePostWithComments<T> : SinglePost<T> where T : PostBase
             Body = CommentBody
         };
 
-        await _api.Posts.SaveCommentAndVerifyAsync(id, comment);
+        try
+        {
+            await _api.Posts.SaveCommentAndVerifyAsync(id, comment);
+        }
+        catch (CommentsNotAcceptedException)
+        {
+            return StatusCode(403);
+        }
+
+        if (!comment.IsApproved && SafeTempData is { } tempData)
+        {
+            tempData[CommentHeldKey] = true;
+        }
 
         Data = await _loader.GetPostAsync<T>(id, HttpContext.User, draft);
 
