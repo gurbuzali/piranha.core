@@ -1,6 +1,9 @@
 using System;
+using System.Collections.Generic;
+using System.ComponentModel.DataAnnotations;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Net.Http;
 using System.Security.Claims;
 using System.Text.Encodings.Web;
@@ -62,6 +65,13 @@ namespace Piranha.Acceptance.Drivers
 
         private readonly TestServer _server;
         private readonly Caller _caller;
+
+        /// <summary>The IP address every request of the host appears to come from.</summary>
+        public const string KnownRemoteAddress = "203.0.113.7";
+
+        private string _hookIpAddress;
+        private string _hookUserAgent;
+        private bool _hookSeen;
 
         /// <summary>The base address used when none is given.</summary>
         public const string DefaultBaseAddress = "http://localhost";
@@ -136,6 +146,11 @@ namespace Piranha.Acceptance.Drivers
                     })
                     .Configure(app =>
                     {
+                        app.Use((context, next) =>
+                        {
+                            context.Connection.RemoteIpAddress = IPAddress.Parse(KnownRemoteAddress);
+                            return next();
+                        });
                         if (siteRouting)
                         {
                             const string OriginalPath = "acceptance.originalPath";
@@ -373,9 +388,143 @@ namespace Piranha.Acceptance.Drivers
             }
         }
 
+        /// <summary>A comment as stored, read back from the database.</summary>
+        public sealed class StoredComment
+        {
+            /// <summary>Gets or sets the comment id.</summary>
+            public Guid Id { get; set; }
+
+            /// <summary>Gets or sets the id of the post the comment belongs to.</summary>
+            public Guid PostId { get; set; }
+
+            /// <summary>Gets or sets the author.</summary>
+            public string Author { get; set; }
+
+            /// <summary>Gets or sets the email address.</summary>
+            public string Email { get; set; }
+
+            /// <summary>Gets or sets the website.</summary>
+            public string Url { get; set; }
+
+            /// <summary>Gets or sets the text.</summary>
+            public string Body { get; set; }
+
+            /// <summary>Gets or sets whether the comment is approved.</summary>
+            public bool IsApproved { get; set; }
+
+            /// <summary>Gets or sets the created date.</summary>
+            public DateTime Created { get; set; }
+
+            /// <summary>Gets or sets the id of the commenting user.</summary>
+            public string UserId { get; set; }
+        }
+
+        /// <summary>Reads every comment stored on a post, approved or not, oldest first.</summary>
+        /// <param name="postId">The post id.</param>
+        /// <returns>The stored comments.</returns>
+        public IReadOnlyList<StoredComment> GetStoredComments(Guid postId)
+        {
+            using (var scope = _server.Services.CreateScope())
+            {
+                return scope.ServiceProvider.GetRequiredService<IDb>().PostComments
+                    .Where(c => c.PostId == postId)
+                    .OrderBy(c => c.Created)
+                    .AsEnumerable()
+                    .Select(c => new StoredComment
+                    {
+                        Id = c.Id,
+                        PostId = c.PostId,
+                        Author = c.Author,
+                        Email = c.Email,
+                        Url = c.Url,
+                        Body = c.Body,
+                        IsApproved = c.IsApproved,
+                        Created = c.Created,
+                        UserId = c.UserId
+                    })
+                    .ToList();
+            }
+        }
+
+        /// <summary>Sets whether new visitor comments are held for approval (the CommentsApprove setting).</summary>
+        /// <param name="approve">True holds new comments until approved.</param>
+        /// <returns>The value that was configured before.</returns>
+        public bool SetCommentsApprove(bool approve)
+        {
+            using (var scope = _server.Services.CreateScope())
+            {
+                var config = new Config(scope.ServiceProvider.GetRequiredService<IApi>().Params);
+                var previous = config.CommentsApprove;
+                config.CommentsApprove = approve;
+                return previous;
+            }
+        }
+
+        /// <summary>Reads the comment count of a post through the post service, as a page would show it.</summary>
+        /// <param name="postId">The post id.</param>
+        /// <returns>The comment count of the post.</returns>
+        public int GetPostCommentCount(Guid postId)
+        {
+            using (var scope = _server.Services.CreateScope())
+            {
+                var api = scope.ServiceProvider.GetRequiredService<IApi>();
+                return api.Posts.GetByIdAsync<PostInfo>(postId).GetAwaiter().GetResult().CommentCount;
+            }
+        }
+
+        /// <summary>
+        /// Registers a comment validation hook that records the comment it sees (its IP address and user agent) and,
+        /// when asked, rejects it. The hook is removed when the host is disposed.
+        /// </summary>
+        /// <param name="reject">Whether the hook rejects every comment it validates.</param>
+        public void RegisterCommentValidationHook(bool reject)
+        {
+            App.Hooks.Comments.RegisterOnValidate(comment =>
+            {
+                _hookIpAddress = comment.IpAddress;
+                _hookUserAgent = comment.UserAgent;
+                _hookSeen = true;
+                if (reject)
+                {
+                    throw new ValidationException("Rejected by the acceptance validation hook");
+                }
+            });
+        }
+
+        /// <summary>Gets what the registered validation hook saw last.</summary>
+        /// <returns>Whether the hook ran, and the IP address and user agent of the comment it validated.</returns>
+        public (bool Seen, string IpAddress, string UserAgent) GetValidatedComment() => (_hookSeen, _hookIpAddress, _hookUserAgent);
+
+        /// <summary>Saves a comment the way the manager does (SaveCommentAsync): without the visitor rules or hooks.</summary>
+        /// <param name="postId">The post id.</param>
+        /// <param name="author">The author name.</param>
+        /// <returns>The error message when the save was refused, otherwise null.</returns>
+        public string ManagerSaveComment(Guid postId, string author)
+        {
+            using (var scope = _server.Services.CreateScope())
+            {
+                var api = scope.ServiceProvider.GetRequiredService<IApi>();
+                try
+                {
+                    api.Posts.SaveCommentAsync(postId, new PostComment
+                    {
+                        Author = author,
+                        Email = "manager@example.org",
+                        Body = "Saved by the manager"
+                    }).GetAwaiter().GetResult();
+                    return null;
+                }
+                catch (Exception ex)
+                {
+                    return ex.GetType().Name + ": " + ex.Message;
+                }
+            }
+        }
+
         /// <summary>Stops the host and lets the next one start.</summary>
         public void Dispose()
         {
+            App.Hooks.Comments.Clear();
             Client.Dispose();
             _server.Dispose();
             HostLock.Release();

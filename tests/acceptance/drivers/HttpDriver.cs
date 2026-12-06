@@ -31,6 +31,24 @@ namespace Piranha.Acceptance.Drivers
         /// <summary>Action storing a comment on a post as given (parameters: postId, approved, created, author; optional email, url, body, userId; observes commentId).</summary>
         public const string CreateCommentAction = "CreateComment";
 
+        /// <summary>Action reading the comments stored on a post (parameter: postId; observes comments, a list of WebApiTestHost.StoredComment).</summary>
+        public const string GetStoredCommentsAction = "GetStoredComments";
+
+        /// <summary>Action setting the CommentsApprove setting (parameter: approve; observes previousApprove).</summary>
+        public const string SetCommentsApproveAction = "SetCommentsApprove";
+
+        /// <summary>Action reading the comment count of a post through the post service (parameter: postId; observes commentCount).</summary>
+        public const string GetPostCommentCountAction = "GetPostCommentCount";
+
+        /// <summary>Action registering a comment validation hook that records and optionally rejects (parameter: reject).</summary>
+        public const string RegisterCommentHookAction = "RegisterCommentHook";
+
+        /// <summary>Action reading what the validation hook saw (observes seen, ipAddress, userAgent).</summary>
+        public const string GetValidatedCommentAction = "GetValidatedComment";
+
+        /// <summary>Action saving a comment as the manager does (parameter: postId, author; observes error, null when saved).</summary>
+        public const string ManagerSaveCommentAction = "ManagerSaveComment";
+
         /// <summary>Action counting the comments stored on a post, approved or not (parameter: postId; observes count).</summary>
         public const string CountCommentsAction = "CountComments";
 
@@ -103,13 +121,21 @@ namespace Piranha.Acceptance.Drivers
         /// <summary>Posts a JSON body to a path of the site.</summary>
         /// <param name="path">The site-relative path, e.g. /api/post/comments/{id}.</param>
         /// <param name="json">The request body, sent as application/json; null sends no body.</param>
+        /// <param name="userAgent">The User-Agent header to send; null sends none.</param>
         /// <returns>The observation: status, body and, when the response names one, the media type.</returns>
-        public Result PostJson(string path, string json)
+        public Result PostJson(string path, string json, string userAgent = null)
         {
             try
             {
-                var content = json == null ? null : new StringContent(json, System.Text.Encoding.UTF8, "application/json");
-                var response = _client.PostAsync(_baseUrl + path, content).GetAwaiter().GetResult();
+                var request = new HttpRequestMessage(HttpMethod.Post, _baseUrl + path)
+                {
+                    Content = json == null ? null : new StringContent(json, System.Text.Encoding.UTF8, "application/json")
+                };
+                if (userAgent != null)
+                {
+                    request.Headers.TryAddWithoutValidation("User-Agent", userAgent);
+                }
+                var response = _client.SendAsync(request).GetAwaiter().GetResult();
                 var body = response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
                 var observation = new Dictionary<string, object> { [StatusKey] = (int)response.StatusCode, [BodyKey] = body };
                 var mediaType = response.Content.Headers.ContentType?.MediaType;
@@ -173,6 +199,40 @@ namespace Piranha.Acceptance.Drivers
                     Optional<string>(parameters, "body"),
                     Optional<string>(parameters, "userId"));
                 return new Result(true, new Dictionary<string, object> { ["commentId"] = id });
+            }
+            if (_host != null && action == GetStoredCommentsAction)
+            {
+                return new Result(true, new Dictionary<string, object> { ["comments"] = _host.GetStoredComments((Guid)parameters["postId"]) });
+            }
+            if (_host != null && action == SetCommentsApproveAction)
+            {
+                return new Result(true, new Dictionary<string, object> { ["previousApprove"] = _host.SetCommentsApprove((bool)parameters["approve"]) });
+            }
+            if (_host != null && action == GetPostCommentCountAction)
+            {
+                return new Result(true, new Dictionary<string, object> { ["commentCount"] = _host.GetPostCommentCount((Guid)parameters["postId"]) });
+            }
+            if (_host != null && action == RegisterCommentHookAction)
+            {
+                _host.RegisterCommentValidationHook((bool)parameters["reject"]);
+                return new Result(true, new Dictionary<string, object>());
+            }
+            if (_host != null && action == GetValidatedCommentAction)
+            {
+                var seen = _host.GetValidatedComment();
+                return new Result(true, new Dictionary<string, object>
+                {
+                    ["seen"] = seen.Seen,
+                    ["ipAddress"] = seen.IpAddress,
+                    ["userAgent"] = seen.UserAgent
+                });
+            }
+            if (_host != null && action == ManagerSaveCommentAction)
+            {
+                return new Result(true, new Dictionary<string, object>
+                {
+                    ["error"] = _host.ManagerSaveComment((Guid)parameters["postId"], (string)parameters["author"])
+                });
             }
             if (_host != null && action == CountCommentsAction)
             {

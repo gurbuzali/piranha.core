@@ -604,6 +604,123 @@ namespace Piranha.Acceptance.Dsl
             return postId;
         }
 
+        /// <summary>
+        /// Seeds a post as the spec says, then submits the comment to it through POST api/post/comments/{postId} and reads back what the
+        /// submit changed: the stored comments, the list total, the post's comment count and what the validation hook saw.
+        /// </summary>
+        /// <param name="spec">The post and the settings to submit under.</param>
+        /// <param name="submission">The request body (and user agent) to send.</param>
+        /// <returns>The status, the response comment (when the answer carries one) and the read-back state.</returns>
+        // AC-007 AC-008 AC-009 AC-011 AC-012 AC-013
+        public SubmitOutcome SubmitPostComment(SubmitSpec spec, CommentSubmission submission)
+        {
+            using (var host = HttpDriver.InProcess())
+            {
+                var previousApprove = (bool)host.Exec(
+                    HttpDriver.SetCommentsApproveAction,
+                    new Dictionary<string, object> { ["approve"] = spec.HoldForApproval }).Observation["previousApprove"];
+                try
+                {
+                    var postId = SeedSubmitTarget(host, spec);
+                    var path = "/api/post/comments/" + postId;
+                    var result = host.PostJson(path, submission.ToJson(), submission.UserAgent);
+                    var status = (int)result.Observation[HttpDriver.StatusKey];
+                    var body = result.Observation.TryGetValue(HttpDriver.BodyKey, out var b) ? (string)b : string.Empty;
+                    ListedComment response = null;
+                    if (status == 201)
+                    {
+                        using (var doc = JsonDocument.Parse(body))
+                        {
+                            response = ToListedComment(doc.RootElement);
+                        }
+                    }
+                    var stored = (IReadOnlyList<WebApiTestHost.StoredComment>)host.Exec(
+                        HttpDriver.GetStoredCommentsAction,
+                        new Dictionary<string, object> { ["postId"] = postId }).Observation["comments"];
+                    var commentCount = (int)host.Exec(
+                        HttpDriver.GetPostCommentCountAction,
+                        new Dictionary<string, object> { ["postId"] = postId }).Observation["commentCount"];
+                    var list = host.Fetch(path);
+                    var listTotal = (int)list.Observation[HttpDriver.StatusKey] == 200
+                        ? ParseCommentList(postId, (string)list.Observation[HttpDriver.BodyKey]).Total
+                        : -1;
+                    var hook = host.Exec(HttpDriver.GetValidatedCommentAction, new Dictionary<string, object>()).Observation;
+                    return new SubmitOutcome(
+                        status,
+                        body,
+                        response,
+                        postId,
+                        stored,
+                        commentCount,
+                        listTotal,
+                        (bool)hook["seen"],
+                        (string)hook["ipAddress"],
+                        (string)hook["userAgent"]);
+                }
+                finally
+                {
+                    host.Exec(HttpDriver.SetCommentsApproveAction, new Dictionary<string, object> { ["approve"] = previousApprove });
+                }
+            }
+        }
+
+        /// <summary>
+        /// Seeds a post as the spec says, then saves a comment on it the way the manager does (SaveCommentAsync).
+        /// </summary>
+        /// <param name="spec">The post to seed (for example a draft, or one with comments disabled).</param>
+        /// <returns>The error the save raised (null when it saved) and the comments stored on the post afterwards.</returns>
+        // AC-014
+        public ManagerSaveOutcome ManagerSavesComment(SubmitSpec spec)
+        {
+            using (var host = HttpDriver.InProcess())
+            {
+                var postId = SeedSubmitTarget(host, spec);
+                var error = (string)host.Exec(
+                    HttpDriver.ManagerSaveCommentAction,
+                    new Dictionary<string, object> { ["postId"] = postId, ["author"] = "Manager" }).Observation["error"];
+                var stored = (IReadOnlyList<WebApiTestHost.StoredComment>)host.Exec(
+                    HttpDriver.GetStoredCommentsAction,
+                    new Dictionary<string, object> { ["postId"] = postId }).Observation["comments"];
+                return new ManagerSaveOutcome(error, stored);
+            }
+        }
+
+        private static Guid SeedSubmitTarget(HttpDriver host, SubmitSpec spec)
+        {
+            var archiveId = (Guid)host.Exec(
+                HttpDriver.CreateArchiveAction,
+                new Dictionary<string, object> { ["title"] = "Archive " + Guid.NewGuid().ToString("N") }).Observation["archiveId"];
+            var postId = (Guid)host.Exec(
+                HttpDriver.CreatePostAction,
+                new Dictionary<string, object>
+                {
+                    ["archiveId"] = archiveId,
+                    ["title"] = "Submitted post",
+                    ["published"] = spec.Published ? new DateTime(2020, 1, 1, 12, 0, 0) : (DateTime?)null,
+                    ["enableComments"] = spec.CommentsEnabled,
+                    ["closeCommentsAfterDays"] = spec.CloseCommentsAfterDays
+                }).Observation["postId"];
+            for (var i = 0; i < spec.ApprovedComments; i++)
+            {
+                host.Exec(
+                    HttpDriver.CreateCommentAction,
+                    new Dictionary<string, object>
+                    {
+                        ["postId"] = postId,
+                        ["approved"] = true,
+                        ["created"] = new DateTime(2001, 1, 1, 12, 0, 0).AddDays(i),
+                        ["author"] = "Commenter " + i
+                    });
+            }
+            if (spec.Hook != ValidationHook.None)
+            {
+                host.Exec(
+                    HttpDriver.RegisterCommentHookAction,
+                    new Dictionary<string, object> { ["reject"] = spec.Hook == ValidationHook.Rejecting });
+            }
+            return postId;
+        }
+
         private static Guid SeedPostWithComments(HttpDriver host, PostCommentsSpec spec)
         {
             var archiveId = (Guid)host.Exec(
@@ -642,19 +759,21 @@ namespace Piranha.Acceptance.Dsl
             using (var doc = JsonDocument.Parse(json))
             {
                 var root = doc.RootElement.EnumerateObject().ToDictionary(p => p.Name.ToLowerInvariant(), p => p.Value);
-                var comments = root["comments"].EnumerateArray().Select(e =>
-                {
-                    var fields = e.EnumerateObject().ToDictionary(p => p.Name.ToLowerInvariant(), p => p.Value);
-                    return new ListedComment(
-                        fields.TryGetValue("id", out var id) && id.ValueKind == JsonValueKind.String ? id.GetGuid() : (Guid?)null,
-                        fields.TryGetValue("author", out var author) ? author.GetString() : null,
-                        fields.TryGetValue("url", out var url) && url.ValueKind == JsonValueKind.String ? url.GetString() : null,
-                        fields.TryGetValue("body", out var body) ? body.GetString() : null,
-                        fields.TryGetValue("created", out var created) && created.ValueKind == JsonValueKind.String ? created.GetDateTime() : (DateTime?)null,
-                        fields.Keys.OrderBy(k => k, StringComparer.Ordinal).ToList());
-                }).ToList();
+                var comments = root["comments"].EnumerateArray().Select(ToListedComment).ToList();
                 return new PostCommentsOutcome(200, postId, root["total"].GetInt32(), comments);
             }
+        }
+
+        private static ListedComment ToListedComment(JsonElement e)
+        {
+            var fields = e.EnumerateObject().ToDictionary(p => p.Name.ToLowerInvariant(), p => p.Value);
+            return new ListedComment(
+                fields.TryGetValue("id", out var id) && id.ValueKind == JsonValueKind.String ? id.GetGuid() : (Guid?)null,
+                fields.TryGetValue("author", out var author) ? author.GetString() : null,
+                fields.TryGetValue("url", out var url) && url.ValueKind == JsonValueKind.String ? url.GetString() : null,
+                fields.TryGetValue("body", out var body) ? body.GetString() : null,
+                fields.TryGetValue("created", out var created) && created.ValueKind == JsonValueKind.String ? created.GetDateTime() : (DateTime?)null,
+                fields.Keys.OrderBy(k => k, StringComparer.Ordinal).ToList());
         }
 
         private static SeededSearch SeedSearch(HttpDriver host, SearchSpec spec)
@@ -2063,5 +2182,225 @@ namespace Piranha.Acceptance.Dsl
 
         /// <summary>Gets the status each route answered, in call order.</summary>
         public IReadOnlyList<KeyValuePair<string, int>> Statuses { get; }
+    }
+
+    /// <summary>A comment validation hook the post is submitted under.</summary>
+    public enum ValidationHook
+    {
+        /// <summary>No hook is registered.</summary>
+        None,
+
+        /// <summary>A hook that records the comment it validates and accepts it.</summary>
+        Recording,
+
+        /// <summary>A hook that rejects every comment it validates.</summary>
+        Rejecting
+    }
+
+    /// <summary>The post a comment is submitted to and the settings it is submitted under.</summary>
+    public sealed class SubmitSpec
+    {
+        private SubmitSpec()
+        {
+        }
+
+        /// <summary>Gets whether the post is published (otherwise a draft).</summary>
+        public bool Published { get; private set; } = true;
+
+        /// <summary>Gets whether comments are enabled on the post.</summary>
+        public bool CommentsEnabled { get; private set; } = true;
+
+        /// <summary>Gets the days after publishing that comments close, or null for never.</summary>
+        public int? CloseCommentsAfterDays { get; private set; }
+
+        /// <summary>Gets whether the CommentsApprove setting holds new comments for approval.</summary>
+        public bool HoldForApproval { get; private set; }
+
+        /// <summary>Gets how many approved comments the post already has.</summary>
+        public int ApprovedComments { get; private set; }
+
+        /// <summary>Gets the validation hook registered for the submit.</summary>
+        public ValidationHook Hook { get; private set; }
+
+        /// <summary>A published post with comments open and the CommentsApprove setting off.</summary>
+        /// <returns>The spec.</returns>
+        public static SubmitSpec OpenPost() => new SubmitSpec();
+
+        /// <summary>Holds new comments for approval (CommentsApprove on).</summary>
+        /// <returns>The spec.</returns>
+        public SubmitSpec HoldingNewComments() => Copy(s => s.HoldForApproval = true);
+
+        /// <summary>Gives the post approved comments already.</summary>
+        /// <param name="count">How many.</param>
+        /// <returns>The spec.</returns>
+        public SubmitSpec WithApprovedComments(int count) => Copy(s => s.ApprovedComments = count);
+
+        /// <summary>Disables comments on the post.</summary>
+        /// <returns>The spec.</returns>
+        public SubmitSpec WithCommentsDisabled() => Copy(s => s.CommentsEnabled = false);
+
+        /// <summary>Closes comments one day after the (long past) publish date.</summary>
+        /// <returns>The spec.</returns>
+        public SubmitSpec WithCommentsClosedAfterOneDay() => Copy(s => s.CloseCommentsAfterDays = 1);
+
+        /// <summary>Makes the post a draft.</summary>
+        /// <returns>The spec.</returns>
+        public SubmitSpec AsDraft() => Copy(s => s.Published = false);
+
+        /// <summary>Registers a comment validation hook.</summary>
+        /// <param name="hook">The hook.</param>
+        /// <returns>The spec.</returns>
+        public SubmitSpec WithHook(ValidationHook hook) => Copy(s => s.Hook = hook);
+
+        private SubmitSpec Copy(Action<SubmitSpec> change)
+        {
+            var copy = (SubmitSpec)MemberwiseClone();
+            change(copy);
+            return copy;
+        }
+    }
+
+    /// <summary>The request a visitor sends to submit a comment.</summary>
+    public sealed class CommentSubmission
+    {
+        private readonly Dictionary<string, object> _fields;
+
+        private CommentSubmission(Dictionary<string, object> fields, string userAgent)
+        {
+            _fields = fields;
+            UserAgent = userAgent;
+        }
+
+        /// <summary>Gets the User-Agent header the request carries, or null for none.</summary>
+        public string UserAgent { get; }
+
+        /// <summary>A valid submission: author, email, website and text.</summary>
+        /// <returns>The submission.</returns>
+        public static CommentSubmission Valid() => new CommentSubmission(
+            new Dictionary<string, object>
+            {
+                ["author"] = "Eve",
+                ["email"] = "eve@example.org",
+                ["url"] = "https://eve.example.org",
+                ["body"] = "Nice post"
+            },
+            null);
+
+        /// <summary>The submission without a field.</summary>
+        /// <param name="field">The JSON field name.</param>
+        /// <returns>The submission.</returns>
+        public CommentSubmission Without(string field)
+        {
+            var fields = new Dictionary<string, object>(_fields);
+            fields.Remove(field);
+            return new CommentSubmission(fields, UserAgent);
+        }
+
+        /// <summary>The submission with a field set (or added).</summary>
+        /// <param name="field">The JSON field name.</param>
+        /// <param name="value">The value.</param>
+        /// <returns>The submission.</returns>
+        public CommentSubmission With(string field, object value)
+        {
+            var fields = new Dictionary<string, object>(_fields) { [field] = value };
+            return new CommentSubmission(fields, UserAgent);
+        }
+
+        /// <summary>The submission sent with a User-Agent header.</summary>
+        /// <param name="userAgent">The header value.</param>
+        /// <returns>The submission.</returns>
+        public CommentSubmission SentFrom(string userAgent) => new CommentSubmission(_fields, userAgent);
+
+        /// <summary>Serializes the request body.</summary>
+        /// <returns>The JSON.</returns>
+        public string ToJson() => JsonSerializer.Serialize(_fields);
+    }
+
+    /// <summary>What a comment submit answered and what it changed.</summary>
+    public sealed class SubmitOutcome
+    {
+        /// <summary>Creates an outcome.</summary>
+        /// <param name="status">The HTTP status.</param>
+        /// <param name="responseBody">The raw response body.</param>
+        /// <param name="comment">The comment of a 201 answer, otherwise null.</param>
+        /// <param name="postId">The post addressed.</param>
+        /// <param name="stored">The comments stored on the post afterwards, approved or not.</param>
+        /// <param name="commentCount">The comment count of the post afterwards.</param>
+        /// <param name="listTotal">The total the comment list reports afterwards, or -1 when the list did not answer 200.</param>
+        /// <param name="hookSeen">Whether the validation hook ran.</param>
+        /// <param name="hookIpAddress">The IP address of the comment the hook validated.</param>
+        /// <param name="hookUserAgent">The user agent of the comment the hook validated.</param>
+        public SubmitOutcome(
+            int status,
+            string responseBody,
+            ListedComment comment,
+            Guid postId,
+            IReadOnlyList<WebApiTestHost.StoredComment> stored,
+            int commentCount,
+            int listTotal,
+            bool hookSeen,
+            string hookIpAddress,
+            string hookUserAgent)
+        {
+            Status = status;
+            ResponseBody = responseBody;
+            Comment = comment;
+            PostId = postId;
+            Stored = stored;
+            CommentCount = commentCount;
+            ListTotal = listTotal;
+            HookSeen = hookSeen;
+            HookIpAddress = hookIpAddress;
+            HookUserAgent = hookUserAgent;
+        }
+
+        /// <summary>Gets the HTTP status.</summary>
+        public int Status { get; }
+
+        /// <summary>Gets the raw response body (empty when the answer has none).</summary>
+        public string ResponseBody { get; }
+
+        /// <summary>Gets the comment of a 201 answer, otherwise null.</summary>
+        public ListedComment Comment { get; }
+
+        /// <summary>Gets the post addressed.</summary>
+        public Guid PostId { get; }
+
+        /// <summary>Gets the comments stored on the post afterwards, approved or not.</summary>
+        public IReadOnlyList<WebApiTestHost.StoredComment> Stored { get; }
+
+        /// <summary>Gets the comment count of the post afterwards.</summary>
+        public int CommentCount { get; }
+
+        /// <summary>Gets the total the comment list reports afterwards, or -1 when the list did not answer 200.</summary>
+        public int ListTotal { get; }
+
+        /// <summary>Gets whether the validation hook ran.</summary>
+        public bool HookSeen { get; }
+
+        /// <summary>Gets the IP address of the comment the hook validated.</summary>
+        public string HookIpAddress { get; }
+
+        /// <summary>Gets the user agent of the comment the hook validated.</summary>
+        public string HookUserAgent { get; }
+    }
+
+    /// <summary>What the manager's save of a comment did.</summary>
+    public sealed class ManagerSaveOutcome
+    {
+        /// <summary>Creates an outcome.</summary>
+        /// <param name="error">The error the save raised, or null.</param>
+        /// <param name="stored">The comments stored on the post afterwards.</param>
+        public ManagerSaveOutcome(string error, IReadOnlyList<WebApiTestHost.StoredComment> stored)
+        {
+            Error = error;
+            Stored = stored;
+        }
+
+        /// <summary>Gets the error the save raised, or null when it saved.</summary>
+        public string Error { get; }
+
+        /// <summary>Gets the comments stored on the post afterwards.</summary>
+        public IReadOnlyList<WebApiTestHost.StoredComment> Stored { get; }
     }
 }
