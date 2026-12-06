@@ -100,6 +100,7 @@ public class CommentTests : BaseTestsAsync
             blogPost.BlogId = BLOG_ID;
             blogPost.Category = "The Category";
             blogPost.Title = "Welcome To The Blog";
+            blogPost.EnableComments = true;
             blogPost.Published = DateTime.Now;
             await api.Posts.SaveAsync(blogPost);
 
@@ -108,6 +109,7 @@ public class CommentTests : BaseTestsAsync
             newsPost.BlogId = NEWS_ID;
             newsPost.Category = "The Category";
             newsPost.Title = "Welcome To The News";
+            newsPost.EnableComments = true;
             newsPost.Published = DateTime.Now;
             await api.Posts.SaveAsync(newsPost);
         }
@@ -570,7 +572,231 @@ public class CommentTests : BaseTestsAsync
         Assert.Empty(page.Comments);
     }
 
+    [Theory]
+    [InlineData("draft")]
+    [InlineData("future")]
+    [InlineData("disabled")]
+    [InlineData("closed")]
+    public async Task VerifiedCommentIsRefusedWhenThePostDoesNotAcceptComments(string state)
+    {
+        using (var api = CreateApi())
+        {
+            var postId = await SavePostInState(api, state);
+            var hookRuns = 0;
+            Piranha.App.Hooks.Comments.RegisterOnValidate(c => hookRuns++);
+            try
+            {
+                var ex = await Assert.ThrowsAsync<CommentsNotAcceptedException>(() =>
+                    api.Posts.SaveCommentAndVerifyAsync(postId, NewComment("Visitor")));
+
+                Assert.Equal(postId, ex.PostId);
+                Assert.Equal(0, hookRuns);
+                Assert.Empty(await api.Posts.GetAllCommentsAsync(postId, false, 0, 100));
+            }
+            finally
+            {
+                Piranha.App.Hooks.Comments.Clear();
+            }
+        }
+    }
+
+    [Fact]
+    public async Task VerifiedCommentIsSavedWhenThePostAcceptsComments()
+    {
+        using (var api = CreateApi())
+        {
+            var postId = await SavePostInState(api, "open");
+
+            await api.Posts.SaveCommentAndVerifyAsync(postId, NewComment("Visitor"));
+
+            Assert.Single(await api.Posts.GetAllCommentsAsync(postId, false, 0, 100));
+        }
+    }
+
+    [Fact]
+    public async Task VerifiedCommentOnAnUnknownPostStillThrowsArgumentException()
+    {
+        using (var api = CreateApi())
+        {
+            await Assert.ThrowsAsync<ArgumentException>(() =>
+                api.Posts.SaveCommentAndVerifyAsync(Guid.NewGuid(), NewComment("Visitor")));
+        }
+    }
+
+    [Theory]
+    [InlineData("draft")]
+    [InlineData("future")]
+    [InlineData("disabled")]
+    [InlineData("closed")]
+    public async Task ManagerCommentIsSavedWhateverTheStateOfThePost(string state)
+    {
+        using (var api = CreateApi())
+        {
+            var postId = await SavePostInState(api, state);
+
+            await api.Posts.SaveCommentAsync(postId, NewComment("Manager"));
+
+            Assert.Single(await api.Posts.GetAllCommentsAsync(postId, false, 0, 100));
+        }
+    }
+
+    [Fact]
+    public async Task ApprovedCommentsPageDefaultsThePageSizeFromTheConfigAndRunsTheLoadHook()
+    {
+        using (var api = CreateApi())
+        {
+            int previous;
+            using (var config = new Piranha.Config(api))
+            {
+                previous = config.CommentsPageSize;
+                config.CommentsPageSize = 5;
+            }
+            var loaded = 0;
+            Piranha.App.Hooks.Comments.RegisterOnLoad(c => loaded++);
+            try
+            {
+                for (var i = 0; i < 8; i++)
+                {
+                    await SaveTestComment(api, BLOGPOST_ID, "Commenter " + i, Day(1).AddHours(i), true);
+                }
+
+                var page = await api.Posts.GetApprovedCommentsPageAsync(BLOGPOST_ID);
+
+                Assert.Equal(8, page.Total);
+                Assert.Equal(5, page.Comments.Count);
+                Assert.Equal(5, loaded);
+            }
+            finally
+            {
+                Piranha.App.Hooks.Comments.Clear();
+                using (var config = new Piranha.Config(api))
+                {
+                    config.CommentsPageSize = previous;
+                }
+            }
+        }
+    }
+
+    [Fact]
+    public async Task ApprovedCommentsPageFallsBackToTenWhenNoPageSizeIsConfigured()
+    {
+        using (var api = CreateApi())
+        {
+            int previous;
+            using (var config = new Piranha.Config(api))
+            {
+                previous = config.CommentsPageSize;
+                config.CommentsPageSize = 0;
+            }
+            try
+            {
+                for (var i = 0; i < 12; i++)
+                {
+                    await SaveTestComment(api, BLOGPOST_ID, "Commenter " + i, Day(1).AddHours(i), true);
+                }
+
+                var page = await api.Posts.GetApprovedCommentsPageAsync(BLOGPOST_ID);
+
+                Assert.Equal(12, page.Total);
+                Assert.Equal(10, page.Comments.Count);
+            }
+            finally
+            {
+                using (var config = new Piranha.Config(api))
+                {
+                    config.CommentsPageSize = previous;
+                }
+            }
+        }
+    }
+
+    [Fact]
+    public async Task ApprovedCommentsPageHonoursAnExplicitIndexAndPageSize()
+    {
+        using (var api = CreateApi())
+        {
+            for (var i = 0; i < 5; i++)
+            {
+                await SaveTestComment(api, BLOGPOST_ID, "Commenter " + i, Day(1).AddHours(i), true);
+            }
+
+            var page = await api.Posts.GetApprovedCommentsPageAsync(BLOGPOST_ID, 1, 2);
+
+            Assert.Equal(5, page.Total);
+            Assert.Equal(new[] { "Commenter 2", "Commenter 1" }, page.Comments.Select(c => c.Author).ToArray());
+        }
+    }
+
+    [Theory]
+    [InlineData(true, 1)]
+    [InlineData(false, 0)]
+    public async Task CommentCountMovesOnlyWhenTheVerifiedCommentIsApproved(bool approve, int expectedIncrease)
+    {
+        using (var api = CreateApi())
+        {
+            bool previous;
+            using (var config = new Piranha.Config(api))
+            {
+                previous = config.CommentsApprove;
+                config.CommentsApprove = approve;
+            }
+            try
+            {
+                var before = (await api.Posts.GetByIdAsync(BLOGPOST_ID)).CommentCount;
+
+                await api.Posts.SaveCommentAndVerifyAsync(BLOGPOST_ID, NewComment("Visitor"));
+
+                var after = (await api.Posts.GetByIdAsync(BLOGPOST_ID)).CommentCount;
+                var page = await api.Posts.GetApprovedCommentsPageAsync(BLOGPOST_ID, 0, 100);
+                Assert.Equal(before + expectedIncrease, after);
+                Assert.Equal(after, page.Total);
+            }
+            finally
+            {
+                using (var config = new Piranha.Config(api))
+                {
+                    config.CommentsApprove = previous;
+                }
+            }
+        }
+    }
+
     private static DateTime Day(int day) => new DateTime(2001, 1, day, 12, 0, 0);
+
+    private static PostComment NewComment(string author)
+    {
+        return new PostComment
+        {
+            Author = author,
+            Email = "commenter@example.org",
+            Body = "Comment by " + author
+        };
+    }
+
+    private async Task<Guid> SavePostInState(IApi api, string state)
+    {
+        var post = await BlogPost.CreateAsync(api);
+        post.Id = Guid.NewGuid();
+        post.BlogId = BLOG_ID;
+        post.Category = "The Category";
+        post.Title = "State post " + post.Id;
+        post.EnableComments = state != "disabled";
+        post.Published = DateTime.Now.AddDays(-10);
+        switch (state)
+        {
+            case "draft":
+                post.Published = null;
+                break;
+            case "future":
+                post.Published = DateTime.Now.AddDays(10);
+                break;
+            case "closed":
+                post.CloseCommentsAfterDays = 5;
+                break;
+        }
+        await api.Posts.SaveAsync(post);
+        return post.Id;
+    }
 
     private Piranha.Repositories.IPostRepository GetPostRepository()
     {

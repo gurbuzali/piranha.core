@@ -139,6 +139,16 @@ public interface IPostService
         int? page = null, int? pageSize = null);
 
     /// <summary>
+    /// Gets one page of the approved comments of the post with the specified id, newest
+    /// first, together with the total number of approved comments.
+    /// </summary>
+    /// <param name="postId">The unique post id</param>
+    /// <param name="index">The zero-based page to fetch</param>
+    /// <param name="pageSize">The optional page size, defaults to the configured comments page size</param>
+    /// <returns>The page of comments and the total</returns>
+    Task<PostCommentPage> GetApprovedCommentsPageAsync(Guid postId, int index = 0, int? pageSize = null);
+
+    /// <summary>
     /// Gets the pending comments available for the post with the specified id. If no post id
     /// is provided all comments are fetched.
     /// </summary>
