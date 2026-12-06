@@ -245,6 +245,8 @@ namespace Piranha.Acceptance.Drivers
         /// <param name="slug">The post slug; null lets Piranha derive it from the title.</param>
         /// <param name="tags">The tag titles of the post, or null for none.</param>
         /// <param name="permission">A public permission the post requires, or null for none.</param>
+        /// <param name="enableComments">Whether comments are enabled on the post; null keeps Piranha's default.</param>
+        /// <param name="closeCommentsAfterDays">Days after publishing that comments close; null keeps Piranha's default (0, never).</param>
         /// <returns>The post id.</returns>
         public Guid CreatePost(
             Guid archiveId,
@@ -255,7 +257,9 @@ namespace Piranha.Acceptance.Drivers
             string category = null,
             string slug = null,
             System.Collections.Generic.IEnumerable<string> tags = null,
-            string permission = null)
+            string permission = null,
+            bool? enableComments = null,
+            int? closeCommentsAfterDays = null)
         {
             using (var scope = _server.Services.CreateScope())
             {
@@ -268,6 +272,14 @@ namespace Piranha.Acceptance.Drivers
                 post.Excerpt = excerpt;
                 post.Category = new Taxonomy { Title = category ?? "Acceptance" };
                 post.Published = published;
+                if (enableComments.HasValue)
+                {
+                    post.EnableComments = enableComments.Value;
+                }
+                if (closeCommentsAfterDays.HasValue)
+                {
+                    post.CloseCommentsAfterDays = closeCommentsAfterDays.Value;
+                }
                 if (tags != null)
                 {
                     foreach (var tag in tags)
@@ -285,6 +297,67 @@ namespace Piranha.Acceptance.Drivers
                 }
                 api.Posts.SaveAsync(post).GetAwaiter().GetResult();
                 return post.Id;
+            }
+        }
+
+        /// <summary>
+        /// Stores a comment on a post exactly as given (its created date and approval included), without the
+        /// rules a visitor's submit goes through.
+        /// </summary>
+        /// <param name="postId">The post id.</param>
+        /// <param name="approved">Whether the comment is approved; false holds it for approval.</param>
+        /// <param name="created">The created date (use a fixed past date, never the wall clock).</param>
+        /// <param name="author">The author name.</param>
+        /// <param name="email">The commenter's email address; null uses a generated one.</param>
+        /// <param name="url">The commenter's website, or null for none.</param>
+        /// <param name="body">The comment text; null uses a generated one.</param>
+        /// <param name="userId">The id of the commenting user, or null for an anonymous visitor.</param>
+        /// <returns>The comment id.</returns>
+        public Guid CreateComment(
+            Guid postId,
+            bool approved,
+            DateTime created,
+            string author,
+            string email = null,
+            string url = null,
+            string body = null,
+            string userId = null)
+        {
+            using (var scope = _server.Services.CreateScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<IDb>();
+                var comment = new Piranha.Data.PostComment
+                {
+                    Id = Guid.NewGuid(),
+                    PostId = postId,
+                    Author = author,
+                    Email = email ?? author.Replace(' ', '.').ToLowerInvariant() + "@example.org",
+                    Url = url,
+                    Body = body ?? "Comment by " + author,
+                    IsApproved = approved,
+                    Created = created,
+                    UserId = userId
+                };
+                db.PostComments.Add(comment);
+                db.SaveChanges();
+                return comment.Id;
+            }
+        }
+
+        /// <summary>
+        /// Sets the configured page size for comments (the CommentsPageSize parameter). The parameter lives in the
+        /// shared database, so restore the returned value before the host is disposed.
+        /// </summary>
+        /// <param name="pageSize">The page size to set.</param>
+        /// <returns>The page size that was configured before.</returns>
+        public int SetCommentsPageSize(int pageSize)
+        {
+            using (var scope = _server.Services.CreateScope())
+            {
+                var config = new Config(scope.ServiceProvider.GetRequiredService<IApi>().Params);
+                var previous = config.CommentsPageSize;
+                config.CommentsPageSize = pageSize;
+                return previous;
             }
         }
 

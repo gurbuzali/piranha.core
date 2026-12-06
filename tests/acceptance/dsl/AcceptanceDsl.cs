@@ -431,6 +431,105 @@ namespace Piranha.Acceptance.Dsl
             }
         }
 
+        /// <summary>
+        /// Seeds a published post with the comments of the spec, then lists its comments through the comments endpoint.
+        /// The configured comments page size is set to the spec's value for the call and restored afterwards.
+        /// </summary>
+        /// <param name="spec">The post and its stored comments.</param>
+        /// <param name="index">The zero-based page, or null to leave it out.</param>
+        /// <param name="pageSize">The page length, or null to leave it out (the configured page size applies).</param>
+        /// <returns>The status, the total of approved comments, and the comments of the page in the order returned.</returns>
+        // AC-001
+        // AC-002
+        // AC-003
+        // AC-004
+        // AC-005
+        // AC-012
+        public PostCommentsOutcome PostComments(PostCommentsSpec spec, int? index = null, int? pageSize = null)
+        {
+            using (var host = HttpDriver.InProcess())
+            {
+                var postId = SeedPostWithComments(host, spec);
+                var previousPageSize = (int)host.Exec(
+                    HttpDriver.SetCommentsPageSizeAction,
+                    new Dictionary<string, object> { ["pageSize"] = spec.CommentsPageSize }).Observation["previousPageSize"];
+                try
+                {
+                    var query = new List<string>();
+                    if (index.HasValue)
+                    {
+                        query.Add("index=" + index.Value);
+                    }
+                    if (pageSize.HasValue)
+                    {
+                        query.Add("pageSize=" + pageSize.Value);
+                    }
+                    var path = "/api/post/comments/" + postId + (query.Count > 0 ? "?" + string.Join("&", query) : string.Empty);
+                    var result = host.Fetch(path);
+                    var status = (int)result.Observation[HttpDriver.StatusKey];
+                    var body = result.Observation.TryGetValue(HttpDriver.BodyKey, out var b) ? (string)b : string.Empty;
+                    return status == 200 ? ParseCommentList(postId, body) : new PostCommentsOutcome(status, postId, 0, new ListedComment[0]);
+                }
+                finally
+                {
+                    host.Exec(HttpDriver.SetCommentsPageSizeAction, new Dictionary<string, object> { ["pageSize"] = previousPageSize });
+                }
+            }
+        }
+
+        private static Guid SeedPostWithComments(HttpDriver host, PostCommentsSpec spec)
+        {
+            var archiveId = (Guid)host.Exec(
+                HttpDriver.CreateArchiveAction,
+                new Dictionary<string, object> { ["title"] = "Archive " + Guid.NewGuid().ToString("N") }).Observation["archiveId"];
+            var postId = (Guid)host.Exec(
+                HttpDriver.CreatePostAction,
+                new Dictionary<string, object>
+                {
+                    ["archiveId"] = archiveId,
+                    ["title"] = "Commented post",
+                    ["published"] = new DateTime(2020, 1, 1, 12, 0, 0),
+                    ["enableComments"] = spec.CommentsEnabled
+                }).Observation["postId"];
+            foreach (var comment in spec.Comments)
+            {
+                host.Exec(
+                    HttpDriver.CreateCommentAction,
+                    new Dictionary<string, object>
+                    {
+                        ["postId"] = postId,
+                        ["approved"] = comment.Approved,
+                        ["created"] = comment.Created,
+                        ["author"] = comment.Author,
+                        ["email"] = comment.Email,
+                        ["url"] = comment.Url,
+                        ["body"] = comment.Body,
+                        ["userId"] = comment.UserId
+                    });
+            }
+            return postId;
+        }
+
+        private static PostCommentsOutcome ParseCommentList(Guid postId, string json)
+        {
+            using (var doc = JsonDocument.Parse(json))
+            {
+                var root = doc.RootElement.EnumerateObject().ToDictionary(p => p.Name.ToLowerInvariant(), p => p.Value);
+                var comments = root["comments"].EnumerateArray().Select(e =>
+                {
+                    var fields = e.EnumerateObject().ToDictionary(p => p.Name.ToLowerInvariant(), p => p.Value);
+                    return new ListedComment(
+                        fields.TryGetValue("id", out var id) && id.ValueKind == JsonValueKind.String ? id.GetGuid() : (Guid?)null,
+                        fields.TryGetValue("author", out var author) ? author.GetString() : null,
+                        fields.TryGetValue("url", out var url) && url.ValueKind == JsonValueKind.String ? url.GetString() : null,
+                        fields.TryGetValue("body", out var body) ? body.GetString() : null,
+                        fields.TryGetValue("created", out var created) && created.ValueKind == JsonValueKind.String ? created.GetDateTime() : (DateTime?)null,
+                        fields.Keys.OrderBy(k => k, StringComparer.Ordinal).ToList());
+                }).ToList();
+                return new PostCommentsOutcome(200, postId, root["total"].GetInt32(), comments);
+            }
+        }
+
         private static SeededSearch SeedSearch(HttpDriver host, SearchSpec spec)
         {
             var archiveIds = new Dictionary<int, Guid>();
@@ -1565,5 +1664,166 @@ namespace Piranha.Acceptance.Dsl
 
         /// <summary>Gets the decoded titles of the post cards, in page order.</summary>
         public IReadOnlyList<string> CardTitles { get; }
+    }
+
+    /// <summary>A comment stored on a post before the scenario runs.</summary>
+    public sealed class CommentSeed
+    {
+        private CommentSeed(string author, bool approved, DateTime created)
+        {
+            Author = author;
+            Approved = approved;
+            Created = created;
+        }
+
+        /// <summary>Gets the author name.</summary>
+        public string Author { get; }
+
+        /// <summary>Gets whether the comment is approved (false: held for approval).</summary>
+        public bool Approved { get; }
+
+        /// <summary>Gets the created date.</summary>
+        public DateTime Created { get; }
+
+        /// <summary>Gets the email address, or null for a generated one.</summary>
+        public string Email { get; private set; }
+
+        /// <summary>Gets the website, or null for none.</summary>
+        public string Url { get; private set; }
+
+        /// <summary>Gets the text, or null for a generated one.</summary>
+        public string Body { get; private set; }
+
+        /// <summary>Gets the id of the commenting user, or null for a visitor.</summary>
+        public string UserId { get; private set; }
+
+        /// <summary>An approved comment.</summary>
+        /// <param name="author">The author name.</param>
+        /// <param name="created">The created date.</param>
+        /// <returns>The seed.</returns>
+        public static CommentSeed ApprovedOn(string author, DateTime created) => new CommentSeed(author, true, created);
+
+        /// <summary>A comment held for approval.</summary>
+        /// <param name="author">The author name.</param>
+        /// <param name="created">The created date.</param>
+        /// <returns>The seed.</returns>
+        public static CommentSeed HeldOn(string author, DateTime created) => new CommentSeed(author, false, created);
+
+        /// <summary>The same comment with the given email address, website, text and user id.</summary>
+        /// <param name="email">The email address.</param>
+        /// <param name="url">The website.</param>
+        /// <param name="body">The comment text.</param>
+        /// <param name="userId">The id of the commenting user.</param>
+        /// <returns>The seed.</returns>
+        public CommentSeed WithDetails(string email, string url, string body, string userId) =>
+            new CommentSeed(Author, Approved, Created) { Email = email, Url = url, Body = body, UserId = userId };
+    }
+
+    /// <summary>A published post with stored comments, as the comments endpoint is asked about it.</summary>
+    public sealed class PostCommentsSpec
+    {
+        /// <summary>Creates a spec.</summary>
+        /// <param name="comments">The comments stored on the post.</param>
+        public PostCommentsSpec(params CommentSeed[] comments)
+        {
+            Comments = comments;
+        }
+
+        /// <summary>Gets the stored comments.</summary>
+        public IReadOnlyList<CommentSeed> Comments { get; }
+
+        /// <summary>Gets whether comments are enabled on the post.</summary>
+        public bool CommentsEnabled { get; private set; } = true;
+
+        /// <summary>Gets the configured comments page size while the scenario runs.</summary>
+        public int CommentsPageSize { get; private set; } = 10;
+
+        /// <summary>A post with the given number of approved comments, one day apart from the first of January 2001.</summary>
+        /// <param name="count">How many approved comments.</param>
+        /// <returns>The spec.</returns>
+        public static PostCommentsSpec WithApprovedComments(int count) =>
+            new PostCommentsSpec(Enumerable.Range(1, count)
+                .Select(i => CommentSeed.ApprovedOn("Commenter " + i.ToString("D2"), new DateTime(2001, 1, 1).AddDays(i)))
+                .ToArray());
+
+        /// <summary>The same post with comments disabled (its stored comments stay).</summary>
+        /// <returns>The spec.</returns>
+        public PostCommentsSpec WithCommentsDisabled() => new PostCommentsSpec(Comments.ToArray()) { CommentsEnabled = false, CommentsPageSize = CommentsPageSize };
+
+        /// <summary>The same post under the given configured comments page size.</summary>
+        /// <param name="pageSize">The CommentsPageSize setting.</param>
+        /// <returns>The spec.</returns>
+        public PostCommentsSpec UnderCommentsPageSize(int pageSize) => new PostCommentsSpec(Comments.ToArray()) { CommentsEnabled = CommentsEnabled, CommentsPageSize = pageSize };
+    }
+
+    /// <summary>A comment as the comments endpoint returned it.</summary>
+    public sealed class ListedComment
+    {
+        /// <summary>Creates a listed comment.</summary>
+        /// <param name="id">The comment id, when returned.</param>
+        /// <param name="author">The author name.</param>
+        /// <param name="url">The website.</param>
+        /// <param name="body">The text.</param>
+        /// <param name="created">The created date.</param>
+        /// <param name="properties">The names of every property of the returned comment, lower-cased and sorted.</param>
+        public ListedComment(Guid? id, string author, string url, string body, DateTime? created, IReadOnlyList<string> properties)
+        {
+            Id = id;
+            Author = author;
+            Url = url;
+            Body = body;
+            Created = created;
+            Properties = properties;
+        }
+
+        /// <summary>Gets the comment id.</summary>
+        public Guid? Id { get; }
+
+        /// <summary>Gets the author name.</summary>
+        public string Author { get; }
+
+        /// <summary>Gets the website.</summary>
+        public string Url { get; }
+
+        /// <summary>Gets the text.</summary>
+        public string Body { get; }
+
+        /// <summary>Gets the created date.</summary>
+        public DateTime? Created { get; }
+
+        /// <summary>Gets the names of every property of the returned comment, lower-cased and sorted.</summary>
+        public IReadOnlyList<string> Properties { get; }
+    }
+
+    /// <summary>What the comments endpoint answered for a post.</summary>
+    public sealed class PostCommentsOutcome
+    {
+        /// <summary>Creates an outcome.</summary>
+        /// <param name="status">The HTTP status code.</param>
+        /// <param name="postId">The id of the post asked about.</param>
+        /// <param name="total">The total of approved comments reported.</param>
+        /// <param name="comments">The comments of the page, in the order returned.</param>
+        public PostCommentsOutcome(int status, Guid postId, int total, IReadOnlyList<ListedComment> comments)
+        {
+            Status = status;
+            PostId = postId;
+            Total = total;
+            Comments = comments;
+        }
+
+        /// <summary>Gets the HTTP status code.</summary>
+        public int Status { get; }
+
+        /// <summary>Gets the id of the post asked about.</summary>
+        public Guid PostId { get; }
+
+        /// <summary>Gets the total of approved comments reported.</summary>
+        public int Total { get; }
+
+        /// <summary>Gets the comments of the page, in the order returned.</summary>
+        public IReadOnlyList<ListedComment> Comments { get; }
+
+        /// <summary>Gets the authors of the page, in the order returned.</summary>
+        public IReadOnlyList<string> Authors => Comments.Select(c => c.Author).ToList();
     }
 }
