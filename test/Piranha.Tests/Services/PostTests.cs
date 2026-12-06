@@ -1448,6 +1448,106 @@ public class PostTests : BaseTestsAsync
         });
     }
 
+    public class SearchRepoProxy : System.Reflection.DispatchProxy
+    {
+        public Piranha.Repositories.IPostRepository Inner { get; set; }
+        public Piranha.Models.PostSearchResult<Guid> Canned { get; set; }
+        public int SearchCalls { get; private set; }
+
+        protected override object Invoke(System.Reflection.MethodInfo targetMethod, object[] args)
+        {
+            if (targetMethod.Name == nameof(Piranha.Repositories.IPostRepository.SearchPublished))
+            {
+                SearchCalls++;
+                if (Canned != null)
+                {
+                    return Task.FromResult(Canned);
+                }
+            }
+            return targetMethod.Invoke(Inner, args);
+        }
+    }
+
+    private (Piranha.Services.IPostService Service, SearchRepoProxy Proxy) CreateSearchService(IApi api)
+    {
+        var factory = new Piranha.Services.ContentFactory(_services);
+        var inner = new Piranha.Repositories.PostRepository(GetDb(), new Piranha.Services.ContentServiceFactory(factory));
+        var repo = System.Reflection.DispatchProxy.Create<Piranha.Repositories.IPostRepository, SearchRepoProxy>();
+        var proxy = (SearchRepoProxy)(object)repo;
+        proxy.Inner = inner;
+        var service = new Piranha.Services.PostService(repo, factory, api.Sites, api.Pages, api.Params, api.Media, _cache);
+        return (service, proxy);
+    }
+
+    [Theory]
+    [InlineData(null, 10)]
+    [InlineData("", 10)]
+    [InlineData(" a ", 10)]
+    [InlineData("needle", 0)]
+    [InlineData("needle", -1)]
+    public async Task SearchPublishedAsyncWithShortTextOrNoPageSizeIsEmptyWithoutRepositoryCall(string text, int pageSize)
+    {
+        await WithRelatedArchives(async (api, a, b) =>
+        {
+            await SaveSearchPost(api, a, "Needle", Day0);
+            var (service, proxy) = CreateSearchService(api);
+
+            var result = await service.SearchPublishedAsync<Models.PostInfo>(a, text, 0, pageSize);
+
+            Assert.NotNull(result);
+            Assert.Equal(0, result.Total);
+            Assert.NotNull(result.Posts);
+            Assert.Empty(result.Posts);
+            Assert.Equal(0, proxy.SearchCalls);
+        });
+    }
+
+    [Fact]
+    public async Task SearchPublishedAsyncReturnsPostInfoOfTheMatches()
+    {
+        await WithRelatedArchives(async (api, a, b) =>
+        {
+            var id = await SaveSearchPost(api, a, "Needle", Day0);
+            var full = await api.Posts.GetByIdAsync<MyPost>(id);
+            full.Blocks.Add(new Extend.Blocks.TextBlock { Body = "Block of Needle" });
+            await api.Posts.SaveAsync(full);
+            await SaveSearchPost(api, a, "Other", Day0.AddDays(1));
+            var (service, proxy) = CreateSearchService(api);
+
+            var result = await service.SearchPublishedAsync<Models.PostInfo>(a, "needle", 0, 10);
+
+            Assert.Equal(1, proxy.SearchCalls);
+            Assert.Equal(1, result.Total);
+            var post = Assert.Single(result.Posts);
+            Assert.IsType<Models.PostInfo>(post);
+            Assert.Equal(id, post.Id);
+            Assert.Equal("Needle", post.Title);
+            Assert.Empty(post.Blocks);
+        });
+    }
+
+    [Fact]
+    public async Task SearchPublishedAsyncKeepsRepositoryOrderPassesTotalAndSkipsNulls()
+    {
+        await WithRelatedArchives(async (api, a, b) =>
+        {
+            var first = await SaveSearchPost(api, a, "First", Day0);
+            var second = await SaveSearchPost(api, a, "Second", Day0.AddDays(1));
+            var third = await SaveSearchPost(api, a, "Third", Day0.AddDays(2));
+            var (service, proxy) = CreateSearchService(api);
+            proxy.Canned = new Piranha.Models.PostSearchResult<Guid>
+            {
+                Total = 42,
+                Posts = new List<Guid> { second, Guid.NewGuid(), third, first }
+            };
+
+            var result = await service.SearchPublishedAsync<Models.PostInfo>(a, "anything", 0, 10);
+
+            Assert.Equal(42, result.Total);
+            Assert.Equal(new[] { second, third, first }, result.Posts.Select(p => p.Id).ToArray());
+        });
+    }
+
     [Fact]
     public void GetTermsTrimsSplitsDistinctsAndLowerCases()
     {

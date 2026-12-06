@@ -50,6 +50,21 @@ public interface IPostService
     Task<IEnumerable<T>> GetPublishedAsync<T>(Guid blogId, int index, int pageSize) where T : PostBase;
 
     /// <summary>
+    /// Searches the published posts of the specified blog, newest first. Every term of
+    /// the text must occur in the title, excerpt, category title or a tag title of a post.
+    /// Text shorter than <see cref="PostSearch.MinimumTextLength"/> or a page size below 1
+    /// gives an empty result.
+    /// </summary>
+    /// <param name="blogId">The blog id</param>
+    /// <param name="text">The search text</param>
+    /// <param name="index">The zero-based page to fetch</param>
+    /// <param name="pageSize">The page size</param>
+    /// <param name="hiddenPermissions">Permissions that exclude a post from the result</param>
+    /// <typeparam name="T">The model type</typeparam>
+    /// <returns>The total number of matches and the posts on the page</returns>
+    Task<PostSearchResult<T>> SearchPublishedAsync<T>(Guid blogId, string text, int index, int pageSize, IEnumerable<string> hiddenPermissions = null) where T : PostBase;
+
+    /// <summary>
     /// Gets the published posts related to the specified post, best match first.
     /// The ranking is decided by the repository.
     /// </summary>
