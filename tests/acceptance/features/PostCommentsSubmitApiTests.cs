@@ -34,6 +34,18 @@ namespace Piranha.Acceptance.Features
             Assert.Equal(outcome.Comment.Id, stored.Id);
         }
 
+        // AC-003
+        // aura-scenario: ea252ad1-4eaf-40d5-83cc-86f407beecd0
+        [Fact]
+        public void Submit_ApprovedComment_ReturnsOnlyIdAuthorUrlBodyAndCreated()
+        {
+            var outcome = _dsl.SubmitPostComment(SubmitSpec.OpenPost(), CommentSubmission.Valid());
+
+            Assert.Equal(201, outcome.Status);
+            Assert.NotNull(outcome.Comment);
+            Assert.Equal(new[] { "author", "body", "created", "id", "url" }, outcome.Comment.Properties);
+        }
+
         // AC-007
         // aura-scenario: 2fef5206-afed-4cfe-9cc2-4f56ff668531
         [Fact]
