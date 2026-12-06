@@ -238,6 +238,7 @@ namespace Piranha.Acceptance.Drivers
         /// <param name="category">The category title; null uses "Acceptance".</param>
         /// <param name="slug">The post slug; null lets Piranha derive it from the title.</param>
         /// <param name="tags">The tag titles of the post, or null for none.</param>
+        /// <param name="permission">A public permission the post requires, or null for none.</param>
         /// <returns>The post id.</returns>
         public Guid CreatePost(
             Guid archiveId,
@@ -247,7 +248,8 @@ namespace Piranha.Acceptance.Drivers
             string excerpt = null,
             string category = null,
             string slug = null,
-            System.Collections.Generic.IEnumerable<string> tags = null)
+            System.Collections.Generic.IEnumerable<string> tags = null,
+            string permission = null)
         {
             using (var scope = _server.Services.CreateScope())
             {
@@ -266,6 +268,10 @@ namespace Piranha.Acceptance.Drivers
                     {
                         post.Tags.Add(new Taxonomy { Title = tag });
                     }
+                }
+                if (permission != null)
+                {
+                    post.Permissions.Add(permission);
                 }
                 if (blockText != null)
                 {
