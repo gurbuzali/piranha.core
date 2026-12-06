@@ -19,6 +19,8 @@ internal sealed class ArchiveService : IArchiveService
     private readonly IParamService _paramService;
     private readonly IPostService _postService;
 
+    private const int DefaultPageSize = 5;
+
     /// <summary>
     /// Default constructor.
     /// </summary>
@@ -71,20 +73,7 @@ internal sealed class ArchiveService : IArchiveService
         var model = new PostArchive<T>();
 
         // Ensure page size
-        if (!pageSize.HasValue)
-        {
-            using (var config = new Config(_paramService))
-            {
-                // No page size provided, get from config
-                pageSize = config.ArchivePageSize;
-
-                if (!pageSize.HasValue || pageSize == 0)
-                {
-                    // No config available, default to 5
-                    pageSize = 5;
-                }
-            }
-        }
+        pageSize = EnsurePageSize(pageSize);
 
         // Set basic fields
         model.Year = year;
@@ -119,5 +108,67 @@ internal sealed class ArchiveService : IArchiveService
             }
         }
         return model;
+    }
+
+    /// <summary>
+    /// Searches the published posts of the specified archive page.
+    /// </summary>
+    /// <param name="archiveId">The unique archive page id</param>
+    /// <param name="text">The text to search for</param>
+    /// <param name="currentPage">The optional page number</param>
+    /// <param name="pageSize">The optional page size. If not provided, this will be read from config</param>
+    /// <param name="hiddenPermissions">The optional permissions whose posts are left out</param>
+    /// <typeparam name="T">The post type</typeparam>
+    /// <returns>The post archive holding the matches</returns>
+    public async Task<PostArchive<T>> SearchAsync<T>(Guid archiveId, string text, int? currentPage = 1,
+        int? pageSize = null, IEnumerable<string> hiddenPermissions = null) where T : Models.PostBase
+    {
+        var size = EnsurePageSize(pageSize);
+        var model = new PostArchive<T>
+        {
+            SearchText = text,
+            TotalPages = 1,
+            CurrentPage = 1
+        };
+
+        if (size < 1 || PostSearch.GetTerms(text).Length == 0)
+        {
+            return model;
+        }
+
+        var requested = Math.Max(1, currentPage ?? 1);
+        var found = await _postService.SearchPublishedAsync<T>(archiveId, text, requested - 1, size, hiddenPermissions).ConfigureAwait(false);
+
+        model.TotalPosts = found.Total;
+        model.TotalPages = Math.Max(Convert.ToInt32(Math.Ceiling((double)found.Total / size)), 1);
+        model.CurrentPage = Math.Min(requested, model.TotalPages);
+
+        if (model.CurrentPage != requested)
+        {
+            // The requested page lies past the last one, load the last page instead
+            found = await _postService.SearchPublishedAsync<T>(archiveId, text, model.CurrentPage - 1, size, hiddenPermissions).ConfigureAwait(false);
+        }
+
+        model.Posts = found.Posts;
+        return model;
+    }
+
+    /// <summary>
+    /// Gets the page size to use, from the given value, the config or the default.
+    /// </summary>
+    /// <param name="pageSize">The optional page size</param>
+    /// <returns>The page size</returns>
+    private int EnsurePageSize(int? pageSize)
+    {
+        if (pageSize.HasValue)
+        {
+            return pageSize.Value;
+        }
+
+        using (var config = new Config(_paramService))
+        {
+            // No page size provided, get from config and default to 5 when none is configured
+            return config.ArchivePageSize != 0 ? config.ArchivePageSize : DefaultPageSize;
+        }
     }
 }

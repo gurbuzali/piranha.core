@@ -52,6 +52,12 @@ public class PostArchive<T> where T : PostBase
     public Taxonomy Tag { get; set; }
 
     /// <summary>
+    /// Gets/sets the text the archive was searched for, or null when the
+    /// archive is not a search result.
+    /// </summary>
+    public string SearchText { get; set; }
+
+    /// <summary>
     /// Gets/sets the available posts.
     /// </summary>
     public IList<T> Posts { get; set; } = new List<T>();
