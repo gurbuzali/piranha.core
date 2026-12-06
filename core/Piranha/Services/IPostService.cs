@@ -150,6 +150,16 @@ public interface IPostService
         int? page = null, int? pageSize = null);
 
     /// <summary>
+    /// Gets one page of the approved comments of the post, newest first, together
+    /// with the total number of approved comments.
+    /// </summary>
+    /// <param name="postId">The unique post id</param>
+    /// <param name="index">The zero-based page index</param>
+    /// <param name="pageSize">The optional page size, defaults to the configured comments page size</param>
+    /// <returns>The comment page</returns>
+    Task<PostCommentPage> GetApprovedCommentsPageAsync(Guid postId, int index = 0, int? pageSize = null);
+
+    /// <summary>
     /// Gets the number of available posts in the specified archive.
     /// </summary>
     /// <param name="archiveId">The archive id</param>
