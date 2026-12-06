@@ -246,4 +246,65 @@ public class PostApiController : Controller
 
         return Json(await _api.Posts.GetRelatedAsync<PostInfo>(id, take));
     }
+
+    /// <summary>
+    /// Gets one page of the approved comments of the published post with
+    /// the specified id, newest first.
+    /// </summary>
+    /// <param name="postId">The post id</param>
+    /// <param name="index">The zero-based page, 0 if omitted</param>
+    /// <param name="pageSize">The optional page size, 1 to 100</param>
+    /// <returns>The total comment count and the comments on the page</returns>
+    [HttpGet]
+    [Route("comments/{postId:Guid}")]
+    public virtual async Task<IActionResult> GetComments(Guid postId, int index = 0, int? pageSize = null)
+    {
+        if (!Module.AllowAnonymousAccess)
+        {
+            if (!(await _auth.AuthorizeAsync(User, Permissions.Posts)).Succeeded)
+            {
+                return Unauthorized();
+            }
+        }
+
+        if (index < 0 || (pageSize.HasValue && (pageSize < 1 || pageSize > 100)))
+        {
+            return BadRequest();
+        }
+
+        var post = await _api.Posts.GetByIdAsync<PostInfo>(postId);
+        if (post == null || !post.IsPublished)
+        {
+            return NotFound();
+        }
+
+        if (post.Permissions.Count > 0)
+        {
+            var hidden = await GetHiddenPermissionsAsync();
+            if (post.Permissions.Any(p => hidden.Contains(p)))
+            {
+                return NotFound();
+            }
+        }
+
+        if (!post.EnableComments)
+        {
+            return Json(new PostCommentList());
+        }
+
+        var page = await _api.Posts.GetApprovedCommentsPageAsync(postId, index, pageSize);
+
+        return Json(new PostCommentList
+        {
+            Total = page.Total,
+            Comments = page.Comments.Select(c => new PostCommentInfo
+            {
+                Id = c.Id,
+                Author = c.Author,
+                Url = c.Url,
+                Body = c.Body,
+                Created = c.Created
+            }).ToList()
+        });
+    }
 }
