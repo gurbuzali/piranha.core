@@ -64,6 +64,10 @@
     @if (Model.Data.EnableComments)
     {
         <div id="comments" class="container comments">
+            @if (Model.IsCommentHeld)
+            {
+                <div class="alert alert-info mt-2 mb-5">Your comment has been received and will appear once it has been approved.</div>
+            }
             @if (Model.Data.IsCommentsOpen)
             {
                 <div class="alert alert-comment mt-2 mb-5">
