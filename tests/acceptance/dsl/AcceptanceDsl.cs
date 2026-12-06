@@ -436,7 +436,8 @@ namespace Piranha.Acceptance.Dsl
         /// (an id no post has when <paramref name="post"/> is null) and for the control post.
         /// </summary>
         /// <param name="post">The post the endpoints are asked about, or null for an unknown id.</param>
-        /// <returns>The status of GET and POST for the post, and of GET and POST for the visible control post.</returns>
+        /// <returns>The status of GET and POST for the post, and of GET and POST for the visible control post, and how many comments
+        /// (approved or held) are stored for each afterwards.</returns>
         // AC-006
         public PostCommentsAccessOutcome PostCommentsStatusForPost(RelatedPostSeed post)
         {
@@ -449,7 +450,9 @@ namespace Piranha.Acceptance.Dsl
                 var targetId = post == null ? Guid.NewGuid() : SeedAccessPost(host, archiveId, post);
                 var control = CommentEndpointStatuses(host, controlId);
                 var target = CommentEndpointStatuses(host, targetId);
-                return new PostCommentsAccessOutcome(target.Get, target.Post, control.Get, control.Post);
+                return new PostCommentsAccessOutcome(
+                    target.Get, target.Post, control.Get, control.Post,
+                    StoredCommentCount(host, targetId), StoredCommentCount(host, controlId));
             }
         }
 
@@ -518,6 +521,11 @@ namespace Piranha.Acceptance.Dsl
                     ["permission"] = post.Permission,
                     ["slug"] = post.Slug
                 }).Observation["postId"];
+
+        private static int StoredCommentCount(HttpDriver host, Guid postId) =>
+            ((IReadOnlyList<Piranha.Models.Comment>)host.Exec(
+                HttpDriver.GetStoredCommentsAction,
+                new Dictionary<string, object> { ["postId"] = postId }).Observation["comments"]).Count;
 
         private static (int Get, int Post) CommentEndpointStatuses(HttpDriver host, Guid postId)
         {
@@ -2465,8 +2473,12 @@ namespace Piranha.Acceptance.Dsl
         /// <param name="post">The status of POST for the post.</param>
         /// <param name="controlGet">The status of GET for the control post.</param>
         /// <param name="controlPost">The status of POST for the control post.</param>
-        public PostCommentsAccessOutcome(int get, int post, int controlGet, int controlPost)
+        /// <param name="stored">How many comments are stored for the post after the calls.</param>
+        /// <param name="controlStored">How many comments are stored for the control post after the calls.</param>
+        public PostCommentsAccessOutcome(int get, int post, int controlGet, int controlPost, int stored, int controlStored)
         {
+            Stored = stored;
+            ControlStored = controlStored;
             Get = get;
             Post = post;
             ControlGet = controlGet;
@@ -2484,5 +2496,11 @@ namespace Piranha.Acceptance.Dsl
 
         /// <summary>Gets the status of POST for the visible control post.</summary>
         public int ControlPost { get; }
+
+        /// <summary>Gets how many comments are stored for the post after the calls.</summary>
+        public int Stored { get; }
+
+        /// <summary>Gets how many comments are stored for the visible control post after the calls.</summary>
+        public int ControlStored { get; }
     }
 }

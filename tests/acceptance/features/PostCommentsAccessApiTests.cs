@@ -23,9 +23,11 @@ namespace Piranha.Acceptance.Features
             // (without the endpoints, GET falls through to api/post/{archiveId}/{slug} and answers 400, POST answers 405).
             Assert.Equal(200, outcome.ControlGet);
             Assert.Equal(201, outcome.ControlPost);
+            Assert.Equal(1, outcome.ControlStored);
 
             Assert.Equal(404, outcome.Get);
             Assert.Equal(404, outcome.Post);
+            Assert.Equal(0, outcome.Stored);
         }
 
         // AC-006
