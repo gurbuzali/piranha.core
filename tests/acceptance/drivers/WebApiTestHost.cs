@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Net;
 using System.Net.Http;
 using System.Security.Claims;
 using System.Text.Encodings.Web;
@@ -86,6 +88,9 @@ namespace Piranha.Acceptance.Drivers
         /// <summary>Gets the client that calls the host over the in-memory pipe.</summary>
         public HttpClient Client { get; }
 
+        /// <summary>Request header that sets the remote IP address the host sees for the request (the test server has no network layer).</summary>
+        public const string RemoteIpHeader = "X-Acceptance-Remote-Ip";
+
         /// <summary>The line the echo adds when the routing middleware marked the request as a search route.</summary>
         public const string SearchRouteEcho = "#search-route";
 
@@ -135,6 +140,15 @@ namespace Piranha.Acceptance.Drivers
                     })
                     .Configure(app =>
                     {
+                        // The in-memory pipe has no network layer: a request may name the address it comes from.
+                        app.Use(async (context, next) =>
+                        {
+                            if (context.Request.Headers.TryGetValue(RemoteIpHeader, out var remoteIp) && IPAddress.TryParse(remoteIp.ToString(), out var address))
+                            {
+                                context.Connection.RemoteIpAddress = address;
+                            }
+                            await next();
+                        });
                         if (siteRouting)
                         {
                             const string OriginalPath = "acceptance.originalPath";
@@ -362,6 +376,74 @@ namespace Piranha.Acceptance.Drivers
                     config.CommentsPageSize = pageSize;
                 }
             }
+        }
+
+        /// <summary>
+        /// Sets the CommentsApprove setting (true: new comments are approved, false: they are held). The setting lives in the shared database, so a test that depends on it sets it itself and restores it.
+        /// </summary>
+        /// <param name="approve">The setting value.</param>
+        public void SetCommentsApprove(bool approve)
+        {
+            using (var scope = _server.Services.CreateScope())
+            {
+                var api = scope.ServiceProvider.GetRequiredService<IApi>();
+                using (var config = new Config(api))
+                {
+                    config.CommentsApprove = approve;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Gets every comment stored for a post, approved or not (IP address and user agent are not stored).
+        /// </summary>
+        /// <param name="postId">The post id.</param>
+        /// <returns>The stored comments, newest first.</returns>
+        public IReadOnlyList<Comment> GetStoredComments(Guid postId)
+        {
+            using (var scope = _server.Services.CreateScope())
+            {
+                var api = scope.ServiceProvider.GetRequiredService<IApi>();
+                return new List<Comment>(api.Posts.GetAllCommentsAsync(postId, false, 0, 10000).GetAwaiter().GetResult());
+            }
+        }
+
+        /// <summary>
+        /// Gets the CommentCount of a post as the post model reports it.
+        /// </summary>
+        /// <param name="postId">The post id.</param>
+        /// <returns>The number of approved comments the post counts.</returns>
+        public int GetCommentCount(Guid postId)
+        {
+            using (var scope = _server.Services.CreateScope())
+            {
+                var api = scope.ServiceProvider.GetRequiredService<IApi>();
+                return api.Posts.GetByIdAsync<PostInfo>(postId).GetAwaiter().GetResult().CommentCount;
+            }
+        }
+
+        /// <summary>
+        /// Registers comment hooks. Hooks are process-wide static state: dispose the result (it clears every comment hook) before the host is disposed.
+        /// </summary>
+        /// <param name="onValidate">Runs in the validation step of a verified save (may throw to reject the comment), or null.</param>
+        /// <param name="onAfterSave">Runs after a comment is saved, or null.</param>
+        /// <returns>The registration; dispose it to clear the comment hooks.</returns>
+        public IDisposable RegisterCommentHooks(Action<Comment> onValidate, Action<Comment> onAfterSave)
+        {
+            if (onValidate != null)
+            {
+                App.Hooks.Comments.RegisterOnValidate(c => onValidate(c));
+            }
+            if (onAfterSave != null)
+            {
+                App.Hooks.Comments.RegisterOnAfterSave(c => onAfterSave(c));
+            }
+            return new CommentHooksRegistration();
+        }
+
+        private sealed class CommentHooksRegistration : IDisposable
+        {
+            public void Dispose() => App.Hooks.Comments.Clear();
         }
 
         /// <summary>Stops the host and lets the next one start.</summary>
