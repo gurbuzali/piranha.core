@@ -50,6 +50,16 @@ public interface IPostService
     Task<IEnumerable<T>> GetPublishedAsync<T>(Guid blogId, int index, int pageSize) where T : PostBase;
 
     /// <summary>
+    /// Gets the published posts related to the specified post, best match first.
+    /// The ranking is decided by the repository.
+    /// </summary>
+    /// <param name="postId">The post id</param>
+    /// <param name="take">The maximum number of posts to return</param>
+    /// <typeparam name="T">The model type</typeparam>
+    /// <returns>The related posts, or an empty list if take is less than 1 or the post is unknown</returns>
+    Task<IEnumerable<T>> GetRelatedAsync<T>(Guid postId, int take) where T : PostBase;
+
+    /// <summary>
     /// Gets the available posts for the specified blog.
     /// </summary>
     /// <param name="siteId">The optional site id</param>
