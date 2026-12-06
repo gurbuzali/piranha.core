@@ -1,0 +1,288 @@
+schema_version: "1.0"
+criteria:
+  - ac_uid: 03458116-5281-43fd-b58c-960909f3f9b1
+    local_id: AC-017
+    brief_origin: 006-post-comments-api
+    audience: developer
+    source: native
+    state: new
+    criterion: Both endpoints apply the same access check as the post list endpoint
+    scenarios:
+      - scenario_uid: a8b5487d-ac36-419a-b114-4346c7071e53
+        text: Given anonymous access to the API is switched off When a caller without the posts permission lists or submits comments Then each call is refused exactly as the post list endpoint refuses that caller (401)
+        test_refs:
+          - "tests/acceptance/features/PostCommentsAccessApiTests.cs:Scenario: Both endpoints apply the access check of the post list endpoint"
+      - scenario_uid: a974a401-8061-44f7-a26f-5ac573d49882
+        text: Given anonymous access to the API is switched off When a caller with the posts permission lists comments of a published post Then the comments are returned
+        test_refs:
+          - tests/acceptance/features/PostCommentsAccessApiTests.cs:Piranha.Acceptance.Features.PostCommentsAccessApiTests.Comments_AnonymousAccessOffAndCallerWithThePostsPermission_ListsTheComments
+    method: automated-test
+    persistence: persistent
+  - ac_uid: 06b34f1e-59ec-4b87-9170-92d0d72060b4
+    local_id: AC-004
+    brief_origin: 006-post-comments-api
+    audience: developer
+    source: native
+    state: new
+    criterion: A post with comments disabled returns a total of 0 and no comments
+    scenarios:
+      - scenario_uid: aa8f834d-dee0-40e8-9cea-85fd57a6fe92
+        text: Given a published post with comments disabled that still has approved comments stored When a client calls the list Then the total is 0 and no comments are returned
+        test_refs:
+          - "tests/acceptance/features/PostCommentsListApiTests.cs:Scenario: A post with comments disabled lists no comments"
+    method: automated-test
+    persistence: persistent
+  - ac_uid: 0a35b90f-269b-4603-ad4d-117194295802
+    local_id: AC-012
+    brief_origin: 006-post-comments-api
+    audience: developer
+    source: native
+    state: new
+    criterion: After an approved submit, the list total and the post's `CommentCount` are both one higher; a held comment changes neither
+    scenarios:
+      - scenario_uid: b4439143-4568-4cbc-a241-2f203ae821db
+        text: Given a published post with comments open and 3 approved comments When a visitor submits a comment that is held for approval Then the list total is 3 and the post's `CommentCount` is 3
+        test_refs:
+          - tests/acceptance/features/PostCommentsSubmitApiTests.cs:Piranha.Acceptance.Features.PostCommentsSubmitApiTests.Submit_HeldComment_ChangesNeitherTheListTotalNorTheCommentCount
+      - scenario_uid: fcf1ecee-64f7-4f0f-9508-f2521d5f3c95
+        text: Given a published post with comments open and 3 approved comments When a visitor submits a comment that is approved Then the list total is 4 and the post's `CommentCount` is 4
+        test_refs:
+          - "tests/acceptance/features/PostCommentsSubmitApiTests.cs:Scenario: An approved submit raises the list total and CommentCount, a held one does not"
+    method: automated-test
+    persistence: persistent
+  - ac_uid: 1903d1fb-873d-47ff-ab14-6b83548a3a1c
+    local_id: AC-008
+    brief_origin: 006-post-comments-api
+    audience: developer
+    source: native
+    state: new
+    criterion: A submit answers 400 for a missing author, a missing or invalid email, an empty body and a value longer than the limits on the comment model, and saves nothing
+    scenarios:
+      - scenario_uid: 1e8fce33-dea7-4e96-bdae-87055e5f28b2
+        text: Given a published post with comments open When a visitor submits a comment whose author, email or url is longer than the limit on the comment model Then the submit answers 400 and nothing is saved
+        test_refs:
+          - tests/acceptance/features/PostCommentsSubmitApiTests.cs:Piranha.Acceptance.Features.PostCommentsSubmitApiTests.Submit_AuthorEmailOrUrlLongerThanTheModelLimit_AnswersBadRequestAndSavesNothing
+      - scenario_uid: c1ae364a-182b-4838-a7b4-50e56041ea0e
+        text: Given a published post with comments open When a visitor submits a comment with no author, or with no or an invalid email, or with an empty body Then each submit answers 400 and nothing is saved
+        test_refs:
+          - "tests/acceptance/features/PostCommentsSubmitApiTests.cs:Scenario: A submit answers 400 for invalid input and saves nothing"
+    method: automated-test
+    persistence: persistent
+  - ac_uid: 2ae747d8-77f5-4ce1-aded-fdd4aed13b52
+    local_id: AC-007
+    brief_origin: 006-post-comments-api
+    audience: developer
+    source: native
+    state: new
+    criterion: A submit answers 201 with the saved comment when it is approved, and 202 with no comment when it is held for approval
+    scenarios:
+      - scenario_uid: 2fef5206-afed-4cfe-9cc2-4f56ff668531
+        text: Given a published post with comments open and the `CommentsApprove` setting on When a visitor submits a valid comment Then the answer is 202 with no comment, and the comment is saved as not approved
+        test_refs:
+          - tests/acceptance/features/PostCommentsSubmitApiTests.cs:Piranha.Acceptance.Features.PostCommentsSubmitApiTests.Submit_NewCommentsHeldForApproval_AnswersAcceptedWithNoBodyAndStoresTheCommentHeld
+      - scenario_uid: f24651ac-886c-40b8-92be-7ae5efccd854
+        text: Given a published post with comments open and the `CommentsApprove` setting off When a visitor submits a valid comment Then the answer is 201 with the saved comment
+        test_refs:
+          - "tests/acceptance/features/PostCommentsSubmitApiTests.cs:Scenario: A submit answers 201 when approved and 202 when held"
+    method: automated-test
+    persistence: persistent
+  - ac_uid: 36c7712d-256f-44f0-a145-1cd70d9f0385
+    local_id: AC-011
+    brief_origin: 006-post-comments-api
+    audience: developer
+    source: native
+    state: new
+    criterion: "`id`, `created`, `isApproved`, `userId` and `contentId` in the request body have no effect on the saved comment"
+    scenarios:
+      - scenario_uid: 090e3520-a44a-4982-99e4-62ddf7b132d1
+        text: "Given a published post with comments open When a visitor submits a comment whose body also carries an `id`, a `created` date, `isApproved: true`, a `userId` and another post's `contentId` Then the saved comment has a new id, the time of the submit, the approval the `CommentsApprove` setting gives, no user id and belongs to the addressed post"
+        test_refs:
+          - "tests/acceptance/features/PostCommentsSubmitApiTests.cs:Scenario: Server-owned fields in the request body are ignored"
+    method: automated-test
+    persistence: persistent
+  - ac_uid: 5d040156-68f1-4e58-96ff-0bb85a256e72
+    local_id: AC-005
+    brief_origin: 006-post-comments-api
+    audience: developer
+    source: native
+    state: new
+    criterion: The list defaults its page size to the `CommentsPageSize` setting and answers 400 for a negative `index` and for a `pageSize` outside 1 to 100
+    scenarios:
+      - scenario_uid: 15802f74-d33f-48f7-9cff-bd2f4e9cbda5
+        text: Given a published post When a client calls the list with `index=-1`, or with `pageSize=0`, or with `pageSize=101` Then each call answers 400
+        test_refs:
+          - tests/acceptance/features/PostCommentsListApiTests.cs:Piranha.Acceptance.Features.PostCommentsListApiTests.Comments_NegativeIndexOrPageSizeOutsideOneToHundred_AnswersBadRequest
+      - scenario_uid: 1b013ef8-9ab2-4cf9-ae75-87a053afd433
+        text: Given a `CommentsPageSize` setting of 10 and a post with 25 approved comments When a client calls the list without `pageSize` Then 10 comments are returned
+        test_refs:
+          - "tests/acceptance/features/PostCommentsListApiTests.cs:Scenario: The list defaults its page size and rejects invalid paging"
+    method: automated-test
+    persistence: persistent
+  - ac_uid: 846cb68c-04a4-4493-842c-9929b2a9a593
+    local_id: AC-003
+    brief_origin: 006-post-comments-api
+    audience: developer
+    source: native
+    state: new
+    criterion: A comment in any response has `id`, `author`, `url`, `body` and `created`, and nothing else; no email address, user id, IP address or user agent is ever returned
+    scenarios:
+      - scenario_uid: ea252ad1-4eaf-40d5-83cc-86f407beecd0
+        text: Given a visitor submits a comment that is approved When the endpoint answers 201 Then the returned comment shows only `id`, `author`, `url`, `body` and `created`
+        test_refs:
+          - tests/acceptance/features/PostCommentsListApiTests.cs:Piranha.Acceptance.Features.PostCommentsListApiTests.Comments_SubmittedApprovedComment_ReturnsOnlyIdAuthorUrlBodyAndCreated
+      - scenario_uid: fc0c2ac9-28a3-44f3-aa2a-fa39c2569927
+        text: Given an approved comment stored with an email address, user id, IP address and user agent When a client reads it through the list Then the comment shows only `id`, `author`, `url`, `body` and `created`
+        test_refs:
+          - "tests/acceptance/features/PostCommentsListApiTests.cs:Scenario: A comment in a response shows only id, author, url, body and created"
+    method: automated-test
+    persistence: persistent
+  - ac_uid: a30e4539-2ac2-43e6-b777-afd76b5d0274
+    local_id: AC-006
+    brief_origin: 006-post-comments-api
+    audience: developer
+    source: native
+    state: new
+    criterion: Both endpoints answer 404 for an unknown id, a draft, a future-dated post and a post the caller has no permission to see (a post permission the caller lacks)
+    scenarios:
+      - scenario_uid: 70b68363-a853-48be-91bd-59aba5790ac7
+        text: Given a published post that carries a permission the caller lacks When the caller lists or submits comments for it Then the answer is the same 404 as for a post that does not exist
+        test_refs:
+          - tests/acceptance/features/PostCommentsAccessApiTests.cs:Piranha.Acceptance.Features.PostCommentsAccessApiTests.Comments_PostRestrictedToAPermissionTheCallerLacks_AnswersTheSameNotFoundAsAMissingPost
+      - scenario_uid: a04fa3eb-1656-40c8-a0ff-804b89b089a4
+        text: Given an id that belongs to no post, a draft post, and a post dated in the future When a client calls the list or submits a comment for each of them Then every call answers 404 and nothing is saved
+        test_refs:
+          - "tests/acceptance/features/PostCommentsAccessApiTests.cs:Scenario: Both endpoints answer 404 for unknown, draft, future-dated and permission-hidden posts"
+    method: automated-test
+    persistence: persistent
+  - ac_uid: b31a8c30-3a25-4185-b161-42e15012f747
+    local_id: AC-014
+    brief_origin: 006-post-comments-api
+    audience: developer
+    source: native
+    state: new
+    criterion: "`SaveCommentAsync`, which the manager uses, keeps saving a comment as before, whatever the post's published or comments-open state"
+    scenarios:
+      - scenario_uid: 59032de3-7462-4307-977b-cbd5f6b9c6d1
+        text: Given a draft post, or a post with comments disabled When the manager saves a comment through `SaveCommentAsync` Then the comment is saved as it is today
+        test_refs:
+          - "tests/acceptance/features/PostCommentsSubmitApiTests.cs:Scenario: The manager's SaveCommentAsync still saves on any post"
+    method: automated-test
+    persistence: persistent
+  - ac_uid: b696ff2c-1ab3-4b07-9a53-654401300430
+    local_id: AC-010
+    brief_origin: 006-post-comments-api
+    audience: customer
+    source: native
+    state: new
+    criterion: "The post page's comment form is refused in the same cases as the endpoint: a post that is not published, or whose comments are disabled or closed"
+    scenarios:
+      - scenario_uid: 57dfe3a6-f17e-4432-8bb1-bc8d9a79c53d
+        text: Given a RazorWeb post page for a post whose comments are disabled or closed When a visitor posts the comment form Then no comment is saved
+        test_refs:
+          - "tests/acceptance/features/PostCommentsPageTests.cs:Scenario: The post page comment form is refused for closed or unpublished posts"
+      - scenario_uid: f70b72b9-60aa-4d3d-bc62-1310db10aabf
+        text: Given a post that is not published When a visitor posts the comment form for it Then no comment is saved
+        test_refs:
+          - tests/acceptance/features/PostCommentsPageTests.cs:Piranha.Acceptance.Features.PostCommentsPageTests.PostPage_PostNotPublished_RefusesTheFormAndSavesNothing
+    method: automated-test
+    persistence: persistent
+  - ac_uid: c05dddf8-fecf-46d7-8f95-6c47046d4305
+    local_id: AC-013
+    brief_origin: 006-post-comments-api
+    audience: developer
+    source: native
+    state: new
+    criterion: A submitted comment is stored with the caller's IP address and user agent, and the comment validation hooks apply to it
+    scenarios:
+      - scenario_uid: 70dcee4c-8f32-4da8-b21f-4ce4fa00b919
+        text: Given a comment validation hook that rejects a comment When a visitor submits it Then the submit is refused and nothing is saved
+        test_refs:
+          - tests/acceptance/features/PostCommentsSubmitApiTests.cs:Piranha.Acceptance.Features.PostCommentsSubmitApiTests.Submit_ValidationHookRejectsTheComment_AnswersBadRequestAndSavesNothing
+      - scenario_uid: f25538a3-31a5-403e-a53a-24fd1ca7e991
+        text: Given a published post with comments open When a visitor submits a comment from a known IP address and user agent Then the stored comment carries that IP address and user agent
+        test_refs:
+          - "tests/acceptance/features/PostCommentsSubmitApiTests.cs:Scenario: A submit stores the caller's IP address and user agent, and validation hooks apply"
+    method: automated-test
+    persistence: persistent
+  - ac_uid: ceb50dfd-87a3-46b0-84af-2f80db1a0244
+    local_id: AC-002
+    brief_origin: 006-post-comments-api
+    audience: developer
+    source: native
+    state: new
+    criterion: The list is paged, and the total counts all approved comments of the post, not only the page
+    scenarios:
+      - scenario_uid: 90cee27e-00fc-49b6-800b-7547c9e1227c
+        text: Given a published post with 25 approved comments When a client calls the list with an `index` past the last page Then the comments are empty and the total is still 25
+        test_refs:
+          - tests/acceptance/features/PostCommentsListApiTests.cs:Piranha.Acceptance.Features.PostCommentsListApiTests.Comments_PagePastTheLast_ReturnsNoCommentsAndTheFullTotal
+      - scenario_uid: cd880843-a062-4d73-9131-c456d74b50c0
+        text: Given a published post with 25 approved comments When a client calls the list with `index=2&pageSize=10` Then 5 comments are returned and the total is 25
+        test_refs:
+          - "tests/acceptance/features/PostCommentsListApiTests.cs:Scenario: The list is paged and the total counts all approved comments"
+    method: automated-test
+    persistence: persistent
+  - ac_uid: d7457182-fc81-4fdb-b15d-5f5ac6e459e1
+    local_id: AC-009
+    brief_origin: 006-post-comments-api
+    audience: developer
+    source: native
+    state: new
+    criterion: A submit answers 403 when comments are disabled or closed for the post, and saves nothing
+    scenarios:
+      - scenario_uid: 49b5b0d3-8c3a-46d5-92e8-051ccbd089ea
+        text: Given a published post with comments disabled When a visitor submits a valid comment Then the answer is 403 and nothing is saved
+        test_refs:
+          - "tests/acceptance/features/PostCommentsSubmitApiTests.cs:Scenario: A submit answers 403 when comments are disabled or closed"
+      - scenario_uid: 8c0ffa1b-550c-48c8-b51f-9a7befdc2e8b
+        text: Given a published post whose comments closed after the configured number of days When a visitor submits a valid comment Then the answer is 403 and nothing is saved
+        test_refs:
+          - tests/acceptance/features/PostCommentsSubmitApiTests.cs:Piranha.Acceptance.Features.PostCommentsSubmitApiTests.Submit_PostWhoseCommentsClosedAfterTheConfiguredDays_AnswersForbiddenAndSavesNothing
+    method: automated-test
+    persistence: persistent
+  - ac_uid: d8c07e87-9d54-4b01-aa30-3dbb9b845964
+    local_id: AC-001
+    brief_origin: 006-post-comments-api
+    audience: developer
+    source: native
+    state: new
+    criterion: The list returns the approved comments of a post, newest first, and no unapproved ones
+    scenarios:
+      - scenario_uid: 623961c2-642b-40ed-b4e7-cfbc4fd706ee
+        text: Given a published post with comments open and three approved comments created on different dates and one comment held for approval When a client calls `GET api/post/comments/{postId}` Then the response holds the three approved comments, newest first, and not the held one
+        test_refs:
+          - "tests/acceptance/features/PostCommentsListApiTests.cs:Scenario: The list returns approved comments only, newest first"
+    method: automated-test
+    persistence: persistent
+  - ac_uid: ee3b8537-1662-4084-a6c6-eaf1eb22d949
+    local_id: AC-015
+    brief_origin: 006-post-comments-api
+    audience: customer
+    source: native
+    state: new
+    criterion: A visitor whose comment is held for approval sees a notice that says so on the RazorWeb post page after the redirect
+    scenarios:
+      - scenario_uid: 059937e3-0123-4684-ba77-66992205f85d
+        text: Given a RazorWeb post with comments open and the `CommentsApprove` setting on When a visitor posts a valid comment Then after the redirect the post page shows a notice that the comment awaits approval
+        test_refs:
+          - "tests/acceptance/features/PostCommentsPageTests.cs:Scenario: A held comment shows a notice after the redirect"
+      - scenario_uid: 19d7ecd4-97a9-4eba-b92a-f6da5b5df8a9
+        text: Given a RazorWeb post with comments open and the `CommentsApprove` setting off When a visitor posts a valid comment Then after the redirect the post page shows the comment and no such notice
+        test_refs:
+          - tests/acceptance/features/PostCommentsPageTests.cs:Piranha.Acceptance.Features.PostCommentsPageTests.PostPage_CommentApproved_ShowsTheCommentAndNoNotice
+    method: automated-test
+    persistence: persistent
+  - ac_uid: f0a4ffc1-35b4-4279-9381-f79360906b4d
+    local_id: AC-016
+    brief_origin: 006-post-comments-api
+    audience: developer
+    source: native
+    state: new
+    criterion: Every route of `PostApiController` that works today gives the same result as before
+    scenarios:
+      - scenario_uid: c903bd9c-c34c-4f26-b2c5-6de5eda9c5fe
+        text: Given the existing routes of `api/post` (get by id, by slug, info, list, search, related, save, delete) When a client calls each as before Then each answers exactly as before the change
+        test_refs:
+          - "tests/acceptance/features/PostCommentsAccessApiTests.cs:Scenario: Existing api/post routes answer as before"
+    method: automated-test
+    persistence: persistent
