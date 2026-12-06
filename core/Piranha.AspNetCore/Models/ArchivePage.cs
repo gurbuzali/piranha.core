@@ -8,7 +8,9 @@
  *
  */
 
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.DependencyInjection;
 using Piranha.AspNetCore.Services;
 using Piranha.Models;
 
@@ -59,6 +61,18 @@ public class ArchivePage<T, TPost> : Microsoft.AspNetCore.Mvc.RazorPages.PageMod
     public PostArchive<TPost> Archive { get; set; }
 
     /// <summary>
+    /// Gets/sets the search text, bound from the <c>q</c> query parameter.
+    /// </summary>
+    [BindProperty(Name = "q", SupportsGet = true)]
+    public string SearchText { get; set; }
+
+    /// <summary>
+    /// Gets/sets if the request is a search, bound from the <c>search</c> query parameter.
+    /// </summary>
+    [BindProperty(Name = "search", SupportsGet = true)]
+    public bool IsSearch { get; set; }
+
+    /// <summary>
     /// Default constructor.
     /// </summary>
     /// <param name="api">The current api</param>
@@ -91,7 +105,15 @@ public class ArchivePage<T, TPost> : Microsoft.AspNetCore.Mvc.RazorPages.PageMod
                 return NotFound();
             }
 
-            Archive = await _api.Archives.GetByIdAsync<TPost>(id, pagenum, category, tag, year, month);
+            if (IsSearch)
+            {
+                Archive = await _api.Archives.SearchAsync<TPost>(id, SearchText, pagenum,
+                    hiddenPermissions: await GetHiddenPermissionsAsync());
+            }
+            else
+            {
+                Archive = await _api.Archives.GetByIdAsync<TPost>(id, pagenum, category, tag, year, month);
+            }
 
             return Page();
         }
@@ -99,5 +121,27 @@ public class ArchivePage<T, TPost> : Microsoft.AspNetCore.Mvc.RazorPages.PageMod
         {
             return Unauthorized();
         }
+    }
+
+    /// <summary>
+    /// Gets the names of the public permissions the current user lacks. Posts that
+    /// require any of them must not appear in search results.
+    /// </summary>
+    /// <returns>The hidden permission names</returns>
+    protected virtual async Task<IList<string>> GetHiddenPermissionsAsync()
+    {
+        var auth = HttpContext.RequestServices.GetRequiredService<IAuthorizationService>();
+        var hidden = new List<string>();
+
+        foreach (var permission in App.Permissions.GetPublicPermissions())
+        {
+            var result = await auth.AuthorizeAsync(HttpContext.User, permission.Name);
+
+            if (!result.Succeeded)
+            {
+                hidden.Add(permission.Name);
+            }
+        }
+        return hidden;
     }
 }
