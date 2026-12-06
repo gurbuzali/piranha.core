@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Net.Http;
 using System.Security.Claims;
 using System.Text.Encodings.Web;
@@ -341,6 +342,17 @@ namespace Piranha.Acceptance.Drivers
                 db.PostComments.Add(comment);
                 db.SaveChanges();
                 return comment.Id;
+            }
+        }
+
+        /// <summary>Counts every comment stored on a post, approved or not.</summary>
+        /// <param name="postId">The post id (an unknown id has none).</param>
+        /// <returns>The number of stored comments.</returns>
+        public int CountComments(Guid postId)
+        {
+            using (var scope = _server.Services.CreateScope())
+            {
+                return scope.ServiceProvider.GetRequiredService<IDb>().PostComments.Count(c => c.PostId == postId);
             }
         }
 

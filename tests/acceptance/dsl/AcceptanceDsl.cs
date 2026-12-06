@@ -477,6 +477,133 @@ namespace Piranha.Acceptance.Dsl
             }
         }
 
+        /// <summary>
+        /// Seeds the comment target of the spec, then lists its comments and submits a valid comment to it through the comments endpoint.
+        /// </summary>
+        /// <param name="spec">The post the comment calls address (or an id no post has).</param>
+        /// <returns>The status of the list call, the status of the submit call and the number of comments stored on the target afterwards.</returns>
+        // AC-006
+        public PostCommentsAccessOutcome PostCommentsStatusForPost(CommentTargetSpec spec)
+        {
+            using (var host = HttpDriver.InProcess())
+            {
+                var postId = SeedCommentTarget(host, spec, out _);
+                var list = host.Fetch("/api/post/comments/" + postId);
+                var submit = host.PostJson("/api/post/comments/" + postId, ValidCommentJson);
+                var stored = (int)host.Exec(HttpDriver.CountCommentsAction, new Dictionary<string, object> { ["postId"] = postId }).Observation["count"];
+                return new PostCommentsAccessOutcome(
+                    (int)list.Observation[HttpDriver.StatusKey],
+                    (int)submit.Observation[HttpDriver.StatusKey],
+                    stored);
+            }
+        }
+
+        /// <summary>
+        /// The statuses the comments endpoints and the post list endpoint answer a caller for a published post with one approved comment, under the given access configuration.
+        /// </summary>
+        /// <param name="anonymousAllowed">Whether the Web API allows anonymous access.</param>
+        /// <param name="callerHasPermission">Whether the caller holds the post API permission.</param>
+        /// <returns>The status of the comment list, of a comment submit and of the post list of the post's archive, and the number of comments the comment list returned.</returns>
+        // AC-017
+        public (int List, int Submit, int PostList, int Listed) PostCommentsStatusForCaller(bool anonymousAllowed, bool callerHasPermission)
+        {
+            using (var host = HttpDriver.InProcess(anonymousAllowed, callerHasPermission))
+            {
+                var postId = SeedCommentTarget(host, CommentTargetSpec.PublishedPostWithOneApprovedComment(), out var archiveId);
+                var list = host.Fetch("/api/post/comments/" + postId);
+                var submit = host.PostJson("/api/post/comments/" + postId, ValidCommentJson);
+                var postList = host.Fetch("/api/post/list/" + archiveId);
+                var status = (int)list.Observation[HttpDriver.StatusKey];
+                var listed = status == 200 ? ParseCommentList(postId, (string)list.Observation[HttpDriver.BodyKey]).Comments.Count : 0;
+                return (status, (int)submit.Observation[HttpDriver.StatusKey], (int)postList.Observation[HttpDriver.StatusKey], listed);
+            }
+        }
+
+        /// <summary>
+        /// Seeds a published post, then calls each existing read route of the post API for it.
+        /// </summary>
+        /// <param name="spec">The post to seed.</param>
+        /// <returns>The status each route answered, by route name.</returns>
+        // AC-016
+        public PostApiRouteOutcome PostApiRouteStatuses(PostRoutesSpec spec)
+        {
+            using (var host = HttpDriver.InProcess())
+            {
+                var archiveId = (Guid)host.Exec(
+                    HttpDriver.CreateArchiveAction,
+                    new Dictionary<string, object> { ["title"] = "Archive " + Guid.NewGuid().ToString("N") }).Observation["archiveId"];
+                var postId = (Guid)host.Exec(
+                    HttpDriver.CreatePostAction,
+                    new Dictionary<string, object>
+                    {
+                        ["archiveId"] = archiveId,
+                        ["title"] = "Routed post",
+                        ["published"] = new DateTime(2020, 1, 1, 12, 0, 0),
+                        ["slug"] = spec.PostSlug,
+                        ["category"] = "News",
+                        ["tags"] = new[] { "Routing" }
+                    }).Observation["postId"];
+                var routes = new List<KeyValuePair<string, string>>
+                {
+                    new KeyValuePair<string, string>("get by id", "/api/post/" + postId),
+                    new KeyValuePair<string, string>("get by slug", "/api/post/" + archiveId + "/" + spec.PostSlug),
+                    new KeyValuePair<string, string>("info by id", "/api/post/info/" + postId),
+                    new KeyValuePair<string, string>("info by slug", "/api/post/info/" + archiveId + "/" + spec.PostSlug),
+                    new KeyValuePair<string, string>("list", "/api/post/list/" + archiveId),
+                    new KeyValuePair<string, string>("search", "/api/post/search/" + archiveId + "?q=routed"),
+                    new KeyValuePair<string, string>("related", "/api/post/related/" + postId)
+                };
+                return new PostApiRouteOutcome(routes
+                    .Select(r => new KeyValuePair<string, int>(r.Key, (int)host.Fetch(r.Value).Observation[HttpDriver.StatusKey]))
+                    .ToList());
+            }
+        }
+
+        private const string ValidCommentJson = "{\"author\":\"Eve\",\"email\":\"eve@example.org\",\"body\":\"Nice post\"}";
+
+        private static Guid SeedCommentTarget(HttpDriver host, CommentTargetSpec spec, out Guid archiveId)
+        {
+            archiveId = (Guid)host.Exec(
+                HttpDriver.CreateArchiveAction,
+                new Dictionary<string, object> { ["title"] = "Archive " + Guid.NewGuid().ToString("N") }).Observation["archiveId"];
+            if (spec.Kind == CommentTargetKind.Unknown)
+            {
+                return Guid.NewGuid();
+            }
+            DateTime? published = new DateTime(2020, 1, 1, 12, 0, 0);
+            if (spec.Kind == CommentTargetKind.Draft)
+            {
+                published = null;
+            }
+            else if (spec.Kind == CommentTargetKind.FutureDated)
+            {
+                published = WebApiTestHost.FarFuture;
+            }
+            var postId = (Guid)host.Exec(
+                HttpDriver.CreatePostAction,
+                new Dictionary<string, object>
+                {
+                    ["archiveId"] = archiveId,
+                    ["title"] = "Commented post",
+                    ["published"] = published,
+                    ["permission"] = spec.Permission,
+                    ["enableComments"] = true
+                }).Observation["postId"];
+            for (var i = 0; i < spec.ApprovedComments; i++)
+            {
+                host.Exec(
+                    HttpDriver.CreateCommentAction,
+                    new Dictionary<string, object>
+                    {
+                        ["postId"] = postId,
+                        ["approved"] = true,
+                        ["created"] = new DateTime(2001, 1, 1, 12, 0, 0),
+                        ["author"] = "Alice"
+                    });
+            }
+            return postId;
+        }
+
         private static Guid SeedPostWithComments(HttpDriver host, PostCommentsSpec spec)
         {
             var archiveId = (Guid)host.Exec(
@@ -1825,5 +1952,116 @@ namespace Piranha.Acceptance.Dsl
 
         /// <summary>Gets the authors of the page, in the order returned.</summary>
         public IReadOnlyList<string> Authors => Comments.Select(c => c.Author).ToList();
+    }
+
+    /// <summary>The kinds of post a comment call can address.</summary>
+    public enum CommentTargetKind
+    {
+        /// <summary>An id no post has.</summary>
+        Unknown,
+
+        /// <summary>A post without a publish date.</summary>
+        Draft,
+
+        /// <summary>A post published in the future.</summary>
+        FutureDated,
+
+        /// <summary>A published post.</summary>
+        Published
+    }
+
+    /// <summary>The post a comment call addresses.</summary>
+    public sealed class CommentTargetSpec
+    {
+        private CommentTargetSpec(CommentTargetKind kind, string permission, int approvedComments)
+        {
+            Kind = kind;
+            Permission = permission;
+            ApprovedComments = approvedComments;
+        }
+
+        /// <summary>Gets the kind of post.</summary>
+        public CommentTargetKind Kind { get; }
+
+        /// <summary>Gets the public permission the post requires, or null for none.</summary>
+        public string Permission { get; }
+
+        /// <summary>Gets how many approved comments are stored on the post.</summary>
+        public int ApprovedComments { get; }
+
+        /// <summary>An id that belongs to no post.</summary>
+        /// <returns>The spec.</returns>
+        public static CommentTargetSpec UnknownPost() => new CommentTargetSpec(CommentTargetKind.Unknown, null, 0);
+
+        /// <summary>A post that was never published.</summary>
+        /// <returns>The spec.</returns>
+        public static CommentTargetSpec DraftPost() => new CommentTargetSpec(CommentTargetKind.Draft, null, 0);
+
+        /// <summary>A post dated in the future.</summary>
+        /// <returns>The spec.</returns>
+        public static CommentTargetSpec FutureDatedPost() => new CommentTargetSpec(CommentTargetKind.FutureDated, null, 0);
+
+        /// <summary>A published post that requires a public permission no caller holds.</summary>
+        /// <returns>The spec.</returns>
+        public static CommentTargetSpec PostRestrictedToMembers() => new CommentTargetSpec(CommentTargetKind.Published, WebApiTestHost.MembersPermission, 0);
+
+        /// <summary>A published post with comments open and one approved comment.</summary>
+        /// <returns>The spec.</returns>
+        public static CommentTargetSpec PublishedPostWithOneApprovedComment() => new CommentTargetSpec(CommentTargetKind.Published, null, 1);
+    }
+
+    /// <summary>What the comment endpoints answered for one target post.</summary>
+    public sealed class PostCommentsAccessOutcome
+    {
+        /// <summary>Creates an outcome.</summary>
+        /// <param name="listStatus">The status of the comment list call.</param>
+        /// <param name="submitStatus">The status of the comment submit call.</param>
+        /// <param name="storedComments">The number of comments stored on the target afterwards.</param>
+        public PostCommentsAccessOutcome(int listStatus, int submitStatus, int storedComments)
+        {
+            ListStatus = listStatus;
+            SubmitStatus = submitStatus;
+            StoredComments = storedComments;
+        }
+
+        /// <summary>Gets the status of the comment list call.</summary>
+        public int ListStatus { get; }
+
+        /// <summary>Gets the status of the comment submit call.</summary>
+        public int SubmitStatus { get; }
+
+        /// <summary>Gets the number of comments stored on the target afterwards.</summary>
+        public int StoredComments { get; }
+    }
+
+    /// <summary>The published post the existing post routes are called for.</summary>
+    public sealed class PostRoutesSpec
+    {
+        private PostRoutesSpec(string postSlug)
+        {
+            PostSlug = postSlug;
+        }
+
+        /// <summary>Gets the slug of the seeded post.</summary>
+        public string PostSlug { get; }
+
+        /// <summary>A published post with the given slug.</summary>
+        /// <param name="slug">The post slug.</param>
+        /// <returns>The spec.</returns>
+        public static PostRoutesSpec PublishedPost(string slug) => new PostRoutesSpec(slug);
+    }
+
+    /// <summary>The statuses the existing read routes of the post API answered.</summary>
+    public sealed class PostApiRouteOutcome
+    {
+        /// <summary>Creates an outcome.</summary>
+        /// <param name="statuses">The status each route answered, in call order.</param>
+        public PostApiRouteOutcome(IReadOnlyList<KeyValuePair<string, int>> statuses)
+        {
+            Statuses = statuses;
+        }
+
+        /// <summary>Gets the status each route answered, in call order.</summary>
+        public IReadOnlyList<KeyValuePair<string, int>> Statuses { get; }
     }
 }

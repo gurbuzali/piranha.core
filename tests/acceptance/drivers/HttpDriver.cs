@@ -31,6 +31,9 @@ namespace Piranha.Acceptance.Drivers
         /// <summary>Action storing a comment on a post as given (parameters: postId, approved, created, author; optional email, url, body, userId; observes commentId).</summary>
         public const string CreateCommentAction = "CreateComment";
 
+        /// <summary>Action counting the comments stored on a post, approved or not (parameter: postId; observes count).</summary>
+        public const string CountCommentsAction = "CountComments";
+
         /// <summary>Action setting the configured comments page size in the in-process host (parameter: pageSize; observes previousPageSize, to restore).</summary>
         public const string SetCommentsPageSizeAction = "SetCommentsPageSize";
 
@@ -170,6 +173,10 @@ namespace Piranha.Acceptance.Drivers
                     Optional<string>(parameters, "body"),
                     Optional<string>(parameters, "userId"));
                 return new Result(true, new Dictionary<string, object> { ["commentId"] = id });
+            }
+            if (_host != null && action == CountCommentsAction)
+            {
+                return new Result(true, new Dictionary<string, object> { ["count"] = _host.CountComments((Guid)parameters["postId"]) });
             }
             if (_host != null && action == SetCommentsPageSizeAction)
             {
