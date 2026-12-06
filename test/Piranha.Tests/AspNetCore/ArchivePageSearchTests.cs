@@ -137,4 +137,26 @@ public class ArchivePageSearchTests
         Assert.Null(page.SearchText);
         Assert.False(page.IsSearch);
     }
+
+    [Fact]
+    public void IsSearch_Is_Set_Only_By_The_Routing_Middleware_Item()
+    {
+        var page = CreatePage(new FakeAuthorizationService(), new ClaimsPrincipal());
+        Assert.False(page.IsSearch);
+
+        page.HttpContext.Items[Piranha.AspNetCore.Http.RoutingMiddleware.SearchRouteItemKey] = true;
+
+        Assert.True(page.IsSearch);
+    }
+
+    [Fact]
+    public void A_Client_Supplied_Search_Parameter_Does_Not_Make_The_Request_A_Search()
+    {
+        var page = CreatePage(new FakeAuthorizationService(), new ClaimsPrincipal());
+        page.HttpContext.Request.QueryString = new QueryString("?search=true&q=rust");
+
+        Assert.False(page.IsSearch);
+        Assert.Null(typeof(TestArchivePage).GetProperty(nameof(ArchivePage<DynamicPage>.IsSearch))
+            .GetCustomAttributes(typeof(Microsoft.AspNetCore.Mvc.BindPropertyAttribute), true).FirstOrDefault());
+    }
 }

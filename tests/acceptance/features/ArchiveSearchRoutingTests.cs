@@ -29,8 +29,7 @@ namespace Piranha.Acceptance.Features
 
             Assert.True(answer.Status == Ok, "Expected /search" + SearchQuery + " to route but got " + answer.Status + ": " + answer.Body);
             Assert.True(answer.RoutedAsArchive, "/search was not routed as the archive: " + answer.Body);
-            Assert.True(answer.Query.ContainsKey("search"), "/search lost the search flag: " + answer.Body);
-            Assert.Equal("true", answer.Query["search"]);
+            Assert.True(answer.IsSearchRoute, "/search lost the search flag: " + answer.Body);
             Assert.Equal(SearchText, answer.Query["q"]);
         }
 
@@ -43,7 +42,7 @@ namespace Piranha.Acceptance.Features
 
             Assert.True(answer.Status == Ok, "Expected /search/page/2" + SearchQuery + " to route but got " + answer.Status + ": " + answer.Body);
             Assert.True(answer.RoutedAsArchive, "/search/page/2 was not routed as the archive: " + answer.Body);
-            Assert.Equal("true", answer.Query["search"]);
+            Assert.True(answer.IsSearchRoute, "/search/page/2 lost the search flag: " + answer.Body);
             Assert.Equal("2", answer.Query["page"]);
             Assert.Equal("2", answer.Query["pagenum"]);
             Assert.Equal(SearchText, answer.Query["q"]);
@@ -74,7 +73,7 @@ namespace Piranha.Acceptance.Features
 
             Assert.Equal(Ok, answer.Status);
             Assert.StartsWith("/post?id=", answer.Body);
-            Assert.False(answer.Query.ContainsKey("search"), "The post was routed as a search: " + answer.Body);
+            Assert.False(answer.IsSearchRoute, "The post was routed as a search: " + answer.Body);
         }
 
         // AC-014
@@ -93,7 +92,26 @@ namespace Piranha.Acceptance.Features
 
             Assert.Equal(Ok, answer.Status);
             Assert.StartsWith(expectedRoutePrefix, answer.Body);
-            Assert.False(answer.Query.ContainsKey("search"), "/" + relativePath + " was routed as a search: " + answer.Body);
+            Assert.False(answer.IsSearchRoute, "/" + relativePath + " was routed as a search: " + answer.Body);
+        }
+
+        // AC-014
+        // aura-scenario: Scenario: Existing archive URLs are unchanged and unknown segments still answer 404
+        [Theory]
+        [InlineData("", "/archive?id=")]
+        [InlineData("category/travel", "/archive?id=")]
+        [InlineData("tag/holiday", "/archive?id=")]
+        [InlineData("2024", "/archive?id=")]
+        [InlineData("page/2", "/archive?id=")]
+        public void ArchiveRequest_ExistingFormWithAClientSuppliedSearchParameter_IsNotASearch(string relativePath, string expectedRoutePrefix)
+        {
+            var path = (relativePath.Length == 0 ? string.Empty : relativePath) + "?search=true&q=" + SearchText;
+
+            var answer = _dsl.ArchiveRequestAnswer(ArchiveWithPostHelloCategoryTravelAndTagHoliday(), path);
+
+            Assert.Equal(Ok, answer.Status);
+            Assert.True(answer.RoutedAsArchive, "/" + relativePath + " was not routed as the archive: " + answer.Body);
+            Assert.False(answer.IsSearchRoute, "/" + relativePath + " was routed as a search by a client parameter: " + answer.Body);
         }
 
         // AC-014

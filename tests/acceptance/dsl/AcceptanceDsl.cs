@@ -174,7 +174,9 @@ namespace Piranha.Acceptance.Dsl
                 count.Success ? int.Parse(count.Value) : (int?)null,
                 Regex.Matches(content, @"<article\b").Count,
                 Regex.IsMatch(content, "No posts matched", RegexOptions.IgnoreCase),
-                hrefs);
+                hrefs,
+                Regex.Matches(content, @"<article\b.*?<h3[^>]*>(.*?)</h3>", RegexOptions.Singleline).Cast<Match>()
+                    .Select(m => WebUtility.HtmlDecode(m.Groups[1].Value).Trim()).ToList());
         }
 
         private static string AttributeOf(string tag, string name)
@@ -1280,15 +1282,19 @@ namespace Piranha.Acceptance.Dsl
         {
             get
             {
-                var at = Body.IndexOf('?');
+                var echoed = Body.Split('\n')[0];
+                var at = echoed.IndexOf('?');
                 return at < 0
                     ? new Dictionary<string, string>()
-                    : Body.Substring(at + 1).Split('&', StringSplitOptions.RemoveEmptyEntries)
+                    : echoed.Substring(at + 1).Split('&', StringSplitOptions.RemoveEmptyEntries)
                         .Select(p => p.Split('=', 2))
                         .GroupBy(p => p[0])
                         .ToDictionary(g => g.Key, g => g.Last().Length > 1 ? g.Last()[1] : string.Empty);
             }
         }
+
+        /// <summary>Gets whether the routing middleware marked the request as a search (an item of the request, never a query value).</summary>
+        public bool IsSearchRoute => Body.Contains("\n" + WebApiTestHost.SearchRouteEcho, StringComparison.Ordinal);
 
         /// <summary>Gets whether the request was routed as the archive page itself.</summary>
         public bool RoutedAsArchive =>
@@ -1512,10 +1518,13 @@ namespace Piranha.Acceptance.Dsl
         /// <param name="cardCount">The number of post cards.</param>
         /// <param name="noMatchMessage">Whether the page says that no post matched.</param>
         /// <param name="pagerHrefs">The raw hrefs of the pager links.</param>
+        /// <param name="cardTitles">The decoded titles of the post cards.</param>
         public ArchiveSearchPageOutcome(
             int status, string body, ArchiveSearchForm form, string headingHtml, string headingText,
-            int? shownCount, int cardCount, bool noMatchMessage, IReadOnlyList<string> pagerHrefs)
+            int? shownCount, int cardCount, bool noMatchMessage, IReadOnlyList<string> pagerHrefs,
+            IReadOnlyList<string> cardTitles)
         {
+            CardTitles = cardTitles;
             Status = status;
             Body = body;
             Form = form;
@@ -1553,5 +1562,8 @@ namespace Piranha.Acceptance.Dsl
 
         /// <summary>Gets the raw hrefs of the pager links.</summary>
         public IReadOnlyList<string> PagerHrefs { get; }
+
+        /// <summary>Gets the decoded titles of the post cards, in page order.</summary>
+        public IReadOnlyList<string> CardTitles { get; }
     }
 }

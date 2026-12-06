@@ -397,7 +397,7 @@ public class RoutingMiddleware : MiddlewareBase
                         // stays on the request query string. Anything else after "search" is unknown
                         if (segments.Length > pos && segments[pos] == SearchSegment)
                         {
-                            query.Append("&search=true");
+                            context.Items[SearchRouteItemKey] = true;
 
                             if (segments.Length > pos + 1)
                             {
@@ -598,6 +598,12 @@ public class RoutingMiddleware : MiddlewareBase
     /// The url segment after an archive that selects the search of its posts.
     /// </summary>
     private const string SearchSegment = "search";
+
+    /// <summary>
+    /// The <see cref="HttpContext.Items"/> key the middleware sets to true when it routes a
+    /// search url. It is not part of the query string, so a client cannot supply it.
+    /// </summary>
+    public const string SearchRouteItemKey = "Piranha.ArchiveSearchRoute";
 
     /// <summary>
     /// Checks the user against the public permissions of a content item, the

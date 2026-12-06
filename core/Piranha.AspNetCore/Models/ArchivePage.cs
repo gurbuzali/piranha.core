@@ -67,10 +67,10 @@ public class ArchivePage<T, TPost> : Microsoft.AspNetCore.Mvc.RazorPages.PageMod
     public string SearchText { get; set; }
 
     /// <summary>
-    /// Gets/sets if the request is a search, bound from the <c>search</c> query parameter.
+    /// Gets if the request is a search. Only the routing middleware can set it, for a
+    /// <c>search</c> archive url; a <c>search</c> query parameter from the client has no effect.
     /// </summary>
-    [BindProperty(Name = "search", SupportsGet = true)]
-    public bool IsSearch { get; set; }
+    public bool IsSearch => HttpContext?.Items[Piranha.AspNetCore.Http.RoutingMiddleware.SearchRouteItemKey] is true;
 
     /// <summary>
     /// Default constructor.

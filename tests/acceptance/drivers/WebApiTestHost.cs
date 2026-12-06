@@ -86,6 +86,9 @@ namespace Piranha.Acceptance.Drivers
         /// <summary>Gets the client that calls the host over the in-memory pipe.</summary>
         public HttpClient Client { get; }
 
+        /// <summary>The line the echo adds when the routing middleware marked the request as a search route.</summary>
+        public const string SearchRouteEcho = "#search-route";
+
         /// <summary>
         /// Starts a host.
         /// </summary>
@@ -135,6 +138,7 @@ namespace Piranha.Acceptance.Drivers
                         if (siteRouting)
                         {
                             const string OriginalPath = "acceptance.originalPath";
+                            const string SearchRouteMarker = "\n" + SearchRouteEcho;
                             app.Use(async (context, next) =>
                             {
                                 context.Items[OriginalPath] = context.Request.Path.Value;
@@ -150,7 +154,9 @@ namespace Piranha.Acceptance.Drivers
                                     var routed = !string.Equals((string)context.Items[OriginalPath], context.Request.Path.Value, StringComparison.Ordinal);
                                     context.Response.StatusCode = routed ? 200 : 404;
                                     context.Response.ContentType = "text/plain";
-                                    await context.Response.WriteAsync(context.Request.Path + context.Request.QueryString.ToString());
+                                    // The search mode is an HttpContext item, not a query value: show it as its own marker.
+                                    var searchRoute = context.Items[RoutingMiddleware.SearchRouteItemKey] is true ? SearchRouteMarker : string.Empty;
+                                    await context.Response.WriteAsync(context.Request.Path + context.Request.QueryString.ToString() + searchRoute);
                                 });
                             }
                         }
