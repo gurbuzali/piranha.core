@@ -96,7 +96,7 @@ namespace Piranha.Acceptance.Features
         {
             var archive = new PostSearchSpec(
                 RelatedPostSeed.Published("Arrays [0] explained", Past, "Category X"),
-                RelatedPostSeed.Published("Arrays 0 explained", Past.AddDays(1), "Category X"));
+                RelatedPostSeed.Published("Arrays 0 detailed", Past.AddDays(1), "Category X"));
 
             var outcome = _dsl.SearchArchivePosts(archive, "[0]");
 
