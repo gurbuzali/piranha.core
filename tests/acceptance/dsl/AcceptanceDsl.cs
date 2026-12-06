@@ -114,6 +114,64 @@ namespace Piranha.Acceptance.Dsl
         }
 
         /// <summary>
+        /// Opens the search page of an archive on the running, seeded site (<c>&lt;archivePath&gt;/search?&lt;rawQuery&gt;</c>,
+        /// or <c>&lt;archivePath&gt;/search/page/&lt;n&gt;?&lt;rawQuery&gt;</c>) and reads what it shows: the search form,
+        /// the result heading, the match count, the post cards, the no-match message and the pager links.
+        /// The result view is read by these hooks: a <c>search-heading</c>, <c>search-count</c> and <c>search-none</c> class.
+        /// </summary>
+        /// <param name="archivePath">The archive's URL path, for example <c>/blog</c>.</param>
+        /// <param name="rawQuery">The query string exactly as sent, without the leading question mark (may be empty).</param>
+        /// <param name="pageNumber">The result page to open, or null for the first.</param>
+        /// <returns>What the page shows.</returns>
+        // AC-006
+        // AC-015
+        // AC-016
+        // AC-017
+        public ArchiveSearchPageOutcome ArchiveSearchPage(string archivePath, string rawQuery, int? pageNumber = null)
+        {
+            var path = archivePath + "/search" + (pageNumber.HasValue ? "/page/" + pageNumber.Value : string.Empty) +
+                (string.IsNullOrEmpty(rawQuery) ? string.Empty : "?" + rawQuery);
+            var result = _httpDriver.Fetch(path);
+            var status = result.Observation.TryGetValue(HttpDriver.StatusKey, out var code) ? (int)code : 0;
+            var html = result.Observation.TryGetValue(HttpDriver.BodyKey, out var body) ? (string)body : string.Empty;
+
+            var form = Regex.Match(html, "<form\\b[^>]*>(.*?)</form>", RegexOptions.Singleline);
+            var formTag = form.Success ? Regex.Match(form.Value, "<form\\b[^>]*>").Value : string.Empty;
+            var input = Regex.Match(form.Value, "<input\\b[^>]*\\bname=\"q\"[^>]*>");
+            var submit = Regex.IsMatch(form.Value, "<button\\b[^>]*type=\"submit\"|<input\\b[^>]*type=\"submit\"");
+            var headingHtml = InnerHtmlOfClass(html, "search-heading");
+            var countText = Regex.Replace(InnerHtmlOfClass(html, "search-count"), "<[^>]+>", string.Empty).Trim();
+            var pager = Regex.Matches(html, "<a[^>]*class=\"page-link\"[^>]*href=\"([^\"]*)\"")
+                .Select(m => m.Groups[1].Value).ToList();
+
+            return new ArchiveSearchPageOutcome(
+                status,
+                html,
+                form.Success && input.Success && submit,
+                AttributeOf(formTag, "action"),
+                AttributeOf(formTag, "method"),
+                AttributeOf(input.Value, "value"),
+                headingHtml,
+                countText,
+                Regex.Matches(html, "<article>").Count,
+                Regex.IsMatch(html, "class=\"[^\"]*\\bsearch-none\\b[^\"]*\""),
+                pager);
+        }
+
+        private static string InnerHtmlOfClass(string html, string cssClass)
+        {
+            var m = Regex.Match(
+                html, "<(\\w+)\\b[^>]*class=\"[^\"]*\\b" + cssClass + "\\b[^\"]*\"[^>]*>(.*?)</\\1>", RegexOptions.Singleline);
+            return m.Success ? m.Groups[2].Value : string.Empty;
+        }
+
+        private static string AttributeOf(string tag, string name)
+        {
+            var m = Regex.Match(tag, "\\b" + name + "=\"([^\"]*)\"");
+            return m.Success ? m.Groups[1].Value : string.Empty;
+        }
+
+        /// <summary>
         /// Opens the archive and, for every post listed, reads the "N min read" its card shows,
         /// with the minutes the helper computes for the text of that post's own page.
         /// </summary>
@@ -1369,5 +1427,71 @@ namespace Piranha.Acceptance.Dsl
 
         /// <summary>Gets the posts listed.</summary>
         public IReadOnlyList<RelatedPostItem> Items { get; }
+    }
+
+    /// <summary>What the search page of an archive shows.</summary>
+    public sealed class ArchiveSearchPageOutcome
+    {
+        /// <summary>Creates an outcome.</summary>
+        /// <param name="status">The HTTP status the page answered (0 when it could not be read).</param>
+        /// <param name="html">The page body.</param>
+        /// <param name="formPresent">Whether a search form with a text field named q and a submit button is shown.</param>
+        /// <param name="formAction">The form's action as written in the page.</param>
+        /// <param name="formMethod">The form's method as written in the page.</param>
+        /// <param name="fieldValue">The text field's value as written (still HTML-encoded).</param>
+        /// <param name="headingHtml">The inner HTML of the result heading (empty when none).</param>
+        /// <param name="countText">The text of the match count (empty when none).</param>
+        /// <param name="cardCount">The number of post cards on the page.</param>
+        /// <param name="noMatchShown">Whether the no-match message is shown.</param>
+        /// <param name="pagerLinks">The pager link targets as written in the page.</param>
+        public ArchiveSearchPageOutcome(
+            int status, string html, bool formPresent, string formAction, string formMethod, string fieldValue,
+            string headingHtml, string countText, int cardCount, bool noMatchShown, IReadOnlyList<string> pagerLinks)
+        {
+            Status = status;
+            Html = html;
+            FormPresent = formPresent;
+            FormAction = formAction;
+            FormMethod = formMethod;
+            FieldValue = fieldValue;
+            HeadingHtml = headingHtml;
+            CountText = countText;
+            CardCount = cardCount;
+            NoMatchShown = noMatchShown;
+            PagerLinks = pagerLinks;
+        }
+
+        /// <summary>Gets the HTTP status the page answered.</summary>
+        public int Status { get; }
+
+        /// <summary>Gets the page body.</summary>
+        public string Html { get; }
+
+        /// <summary>Gets a value indicating whether the search form is shown.</summary>
+        public bool FormPresent { get; }
+
+        /// <summary>Gets the form's action as written.</summary>
+        public string FormAction { get; }
+
+        /// <summary>Gets the form's method as written.</summary>
+        public string FormMethod { get; }
+
+        /// <summary>Gets the text field's value as written (still HTML-encoded).</summary>
+        public string FieldValue { get; }
+
+        /// <summary>Gets the inner HTML of the result heading.</summary>
+        public string HeadingHtml { get; }
+
+        /// <summary>Gets the text of the match count.</summary>
+        public string CountText { get; }
+
+        /// <summary>Gets the number of post cards on the page.</summary>
+        public int CardCount { get; }
+
+        /// <summary>Gets a value indicating whether the no-match message is shown.</summary>
+        public bool NoMatchShown { get; }
+
+        /// <summary>Gets the pager link targets as written.</summary>
+        public IReadOnlyList<string> PagerLinks { get; }
     }
 }
