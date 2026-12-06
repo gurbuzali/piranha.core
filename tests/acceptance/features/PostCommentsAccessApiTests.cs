@@ -1,39 +1,92 @@
-// red-first stub — AC-006 (a30e4539-2ac2-43e6-b777-afd76b5d0274)
-// red-first stub — AC-016 (f0a4ffc1-35b4-4279-9381-f79360906b4d)
-// red-first stub — AC-017 (03458116-5281-43fd-b58c-960909f3f9b1)
-// Scaffolded by `aura acceptance scaffold` (#1248).
-// These acceptance-map rows have no real verification yet — each fails (RED) until one lands.
+using System;
+using Piranha.Acceptance.Dsl;
+using Piranha.Acceptance.Drivers;
 using Xunit;
 
 namespace Piranha.Acceptance.Features
 {
+    /// <summary>
+    /// Visibility and access rules of the post comment endpoints (AC-006, AC-016, AC-017):
+    /// GET and POST api/post/comments/{postId}.
+    /// </summary>
     public class PostCommentsAccessApiTests
     {
+        private readonly AcceptanceDsl _dsl = new AcceptanceDsl(new LibraryDriver());
+
+        private static readonly DateTime Past = new DateTime(2001, 1, 1);
+
+        private void AssertBothAnswerNotFound(RelatedPostSeed post)
+        {
+            var outcome = _dsl.PostCommentsStatusForPost(post);
+
+            // Baseline: a visible post is served by both endpoints, so the 404s below can only come from the endpoints' own visibility check
+            // (without the endpoints, GET falls through to api/post/{archiveId}/{slug} and answers 400, POST answers 405).
+            Assert.Equal(200, outcome.ControlGet);
+            Assert.Equal(201, outcome.ControlPost);
+
+            Assert.Equal(404, outcome.Get);
+            Assert.Equal(404, outcome.Post);
+        }
+
+        // AC-006
         // aura-scenario: Scenario: Both endpoints answer 404 for unknown, draft, future-dated and permission-hidden posts
         [Fact]
-        public void AC006RedFirstStub()
-        {
-            // Replace this red-first stub with a real boundary-crossing assertion.
-            var scaffoldedStubImplemented = false;
-            Assert.True(scaffoldedStubImplemented);
-        }
+        public void Comments_UnknownPostId_BothEndpointsAnswerNotFound() => AssertBothAnswerNotFound(null);
 
+        // AC-006
+        // aura-scenario: Scenario: Both endpoints answer 404 for unknown, draft, future-dated and permission-hidden posts
+        [Fact]
+        public void Comments_DraftPost_BothEndpointsAnswerNotFound() =>
+            AssertBothAnswerNotFound(RelatedPostSeed.Draft("Draft post", "Access"));
+
+        // AC-006
+        // aura-scenario: Scenario: Both endpoints answer 404 for unknown, draft, future-dated and permission-hidden posts
+        [Fact]
+        public void Comments_FutureDatedPost_BothEndpointsAnswerNotFound() =>
+            AssertBothAnswerNotFound(RelatedPostSeed.FutureDated("Future post", "Access"));
+
+        // AC-006
+        // aura-scenario: Scenario: Both endpoints answer 404 for unknown, draft, future-dated and permission-hidden posts
+        [Fact]
+        public void Comments_PublishedPostWithPermissionTheCallerLacks_BothEndpointsAnswerNotFound() =>
+            AssertBothAnswerNotFound(RelatedPostSeed.Published("Members post", Past, "Access").WithPermission(WebApiTestHost.MembersPermission));
+
+        // AC-016
         // aura-scenario: Scenario: Existing api/post routes answer as before
         [Fact]
-        public void AC016RedFirstStub()
+        public void ExistingRoutes_PublishedPost_AllAnswerOk()
         {
-            // Replace this red-first stub with a real boundary-crossing assertion.
-            var scaffoldedStubImplemented = false;
-            Assert.True(scaffoldedStubImplemented);
+            var statuses = _dsl.PostApiRouteStatuses(RelatedPostSeed.Published("Route post", Past, "Access").WithSlug("route-post"));
+
+            Assert.Equal(AcceptanceDsl.PostApiRoutes.Length, statuses.Count);
+            foreach (var route in AcceptanceDsl.PostApiRoutes)
+            {
+                Assert.True(statuses[route] == 200, "api/post/" + route + " answered " + statuses[route]);
+            }
         }
 
+        // AC-017
         // aura-scenario: Scenario: Both endpoints apply the access check of the post list endpoint
         [Fact]
-        public void AC017RedFirstStub()
+        public void Comments_AnonymousAccessOffAndCallerWithoutPermission_BothEndpointsAnswerUnauthorizedLikeList()
         {
-            // Replace this red-first stub with a real boundary-crossing assertion.
-            var scaffoldedStubImplemented = false;
-            Assert.True(scaffoldedStubImplemented);
+            var statuses = _dsl.PostCommentsStatusForCaller(anonymousAllowed: false, callerHasPermission: false);
+
+            Assert.Equal(401, statuses.List);
+            Assert.Equal(401, statuses.CommentsGet);
+            Assert.Equal(401, statuses.CommentsPost);
+        }
+
+        // AC-017
+        // aura-scenario: Scenario: Both endpoints apply the access check of the post list endpoint
+        [Fact]
+        public void Comments_AnonymousAccessOffAndCallerWithPermission_ListsComments()
+        {
+            var statuses = _dsl.PostCommentsStatusForCaller(anonymousAllowed: false, callerHasPermission: true);
+
+            Assert.Equal(200, statuses.List);
+            Assert.Equal(200, statuses.CommentsGet);
+            Assert.Equal(201, statuses.CommentsPost);
         }
     }
 }

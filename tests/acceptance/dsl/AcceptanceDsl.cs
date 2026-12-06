@@ -432,6 +432,102 @@ namespace Piranha.Acceptance.Dsl
         }
 
         /// <summary>
+        /// Seeds a published control post and the given post (or none), then calls both comment endpoints for the given post's id
+        /// (an id no post has when <paramref name="post"/> is null) and for the control post.
+        /// </summary>
+        /// <param name="post">The post the endpoints are asked about, or null for an unknown id.</param>
+        /// <returns>The status of GET and POST for the post, and of GET and POST for the visible control post.</returns>
+        // AC-006
+        public PostCommentsAccessOutcome PostCommentsStatusForPost(RelatedPostSeed post)
+        {
+            using (var host = HttpDriver.InProcess(allowAnonymousAccess: true, callerHasPermission: true))
+            {
+                var archiveId = (Guid)host.Exec(
+                    HttpDriver.CreateArchiveAction,
+                    new Dictionary<string, object> { ["title"] = "Access archive " + Guid.NewGuid().ToString("N") }).Observation["archiveId"];
+                var controlId = SeedAccessPost(host, archiveId, RelatedPostSeed.Published("Control post", new DateTime(2001, 1, 1), "Access"));
+                var targetId = post == null ? Guid.NewGuid() : SeedAccessPost(host, archiveId, post);
+                var control = CommentEndpointStatuses(host, controlId);
+                var target = CommentEndpointStatuses(host, targetId);
+                return new PostCommentsAccessOutcome(target.Get, target.Post, control.Get, control.Post);
+            }
+        }
+
+        /// <summary>
+        /// Seeds a published post, then calls both comment endpoints and the post list endpoint as a caller under the given access configuration.
+        /// </summary>
+        /// <param name="anonymousAllowed">Whether the Web API allows anonymous access.</param>
+        /// <param name="callerHasPermission">Whether the caller holds the post API permission.</param>
+        /// <returns>The statuses of the comments GET, the comments POST and of <c>list/</c>.</returns>
+        // AC-017
+        public (int CommentsGet, int CommentsPost, int List) PostCommentsStatusForCaller(bool anonymousAllowed, bool callerHasPermission)
+        {
+            using (var host = HttpDriver.InProcess(anonymousAllowed, callerHasPermission))
+            {
+                var archiveId = (Guid)host.Exec(
+                    HttpDriver.CreateArchiveAction,
+                    new Dictionary<string, object> { ["title"] = "Access archive " + Guid.NewGuid().ToString("N") }).Observation["archiveId"];
+                var postId = SeedAccessPost(host, archiveId, RelatedPostSeed.Published("Visible post", new DateTime(2001, 1, 1), "Access"));
+                var statuses = CommentEndpointStatuses(host, postId);
+                var list = host.Fetch("/api/post/list/" + archiveId);
+                return (statuses.Get, statuses.Post, (int)list.Observation[HttpDriver.StatusKey]);
+            }
+        }
+
+        /// <summary>The routes of the post API that exist besides the comment endpoints.</summary>
+        public static readonly string[] PostApiRoutes =
+        {
+            "{id}", "{archiveId}/{slug}", "info/{id}", "info/{archiveId}/{slug}", "list/{archiveId}", "search/{archiveId}", "related/{id}"
+        };
+
+        /// <summary>Seeds a published post (slug <c>route-post</c>) in an archive and requests each existing post API route for it.</summary>
+        /// <param name="spec">The post to seed; it needs a slug.</param>
+        /// <returns>The status each route of <see cref="PostApiRoutes"/> answered.</returns>
+        // AC-016
+        public IReadOnlyDictionary<string, int> PostApiRouteStatuses(RelatedPostSeed spec)
+        {
+            using (var host = HttpDriver.InProcess())
+            {
+                var archiveId = (Guid)host.Exec(
+                    HttpDriver.CreateArchiveAction,
+                    new Dictionary<string, object> { ["title"] = "Routes archive " + Guid.NewGuid().ToString("N") }).Observation["archiveId"];
+                var postId = SeedAccessPost(host, archiveId, spec);
+                var statuses = new Dictionary<string, int>();
+                foreach (var route in PostApiRoutes)
+                {
+                    var path = "/api/post/" + route
+                        .Replace("{id}", postId.ToString())
+                        .Replace("{archiveId}", archiveId.ToString())
+                        .Replace("{slug}", spec.Slug)
+                        + (route.StartsWith("search/") ? "?q=route" : string.Empty);
+                    statuses[route] = (int)host.Fetch(path).Observation[HttpDriver.StatusKey];
+                }
+                return statuses;
+            }
+        }
+
+        private static Guid SeedAccessPost(HttpDriver host, Guid archiveId, RelatedPostSeed post) =>
+            (Guid)host.Exec(
+                HttpDriver.CreatePostAction,
+                new Dictionary<string, object>
+                {
+                    ["archiveId"] = archiveId,
+                    ["title"] = post.Title,
+                    ["published"] = post.PublishedAt,
+                    ["category"] = post.Category,
+                    ["permission"] = post.Permission,
+                    ["slug"] = post.Slug
+                }).Observation["postId"];
+
+        private static (int Get, int Post) CommentEndpointStatuses(HttpDriver host, Guid postId)
+        {
+            var path = "/api/post/comments/" + postId;
+            var get = (int)host.Fetch(path).Observation[HttpDriver.StatusKey];
+            var post = (int)host.PostJson(path, "{\"author\":\"Ada\",\"email\":\"ada@example.org\",\"body\":\"Nice post\"}").Observation[HttpDriver.StatusKey];
+            return (get, post);
+        }
+
+        /// <summary>
         /// Seeds a published post with the spec's comments, then lists its comments through
         /// <c>GET api/post/comments/{postId}</c> with the given paging.
         /// </summary>
@@ -1835,5 +1931,34 @@ namespace Piranha.Acceptance.Dsl
 
         /// <summary>Gets the decoded titles of the post cards, in page order.</summary>
         public IReadOnlyList<string> CardTitles { get; }
+    }
+
+    /// <summary>What the comment endpoints answered for a post and for a visible control post.</summary>
+    public sealed class PostCommentsAccessOutcome
+    {
+        /// <summary>Creates an outcome.</summary>
+        /// <param name="get">The status of GET for the post.</param>
+        /// <param name="post">The status of POST for the post.</param>
+        /// <param name="controlGet">The status of GET for the control post.</param>
+        /// <param name="controlPost">The status of POST for the control post.</param>
+        public PostCommentsAccessOutcome(int get, int post, int controlGet, int controlPost)
+        {
+            Get = get;
+            Post = post;
+            ControlGet = controlGet;
+            ControlPost = controlPost;
+        }
+
+        /// <summary>Gets the status of GET for the post.</summary>
+        public int Get { get; }
+
+        /// <summary>Gets the status of POST for the post.</summary>
+        public int Post { get; }
+
+        /// <summary>Gets the status of GET for the visible control post.</summary>
+        public int ControlGet { get; }
+
+        /// <summary>Gets the status of POST for the visible control post.</summary>
+        public int ControlPost { get; }
     }
 }
