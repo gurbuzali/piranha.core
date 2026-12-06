@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Net.Http;
+using System.Text;
 
 namespace Piranha.Acceptance.Drivers
 {
@@ -27,6 +28,12 @@ namespace Piranha.Acceptance.Drivers
 
         /// <summary>Action seeding a post in the in-process host (parameters: archiveId, title; optional published (null = draft, WebApiTestHost.FarFuture = future-dated), blockText, excerpt, category, slug, tags, permission; observes postId).</summary>
         public const string CreatePostAction = "CreatePost";
+
+        /// <summary>Action seeding a comment on a post in the in-process host (parameters: postId, approved, created, author; optional body, email, url, userId, ipAddress, userAgent; observes commentId).</summary>
+        public const string CreateCommentAction = "CreateComment";
+
+        /// <summary>Action setting the CommentsPageSize setting in the in-process host (parameter: pageSize).</summary>
+        public const string SetCommentsPageSizeAction = "SetCommentsPageSize";
 
         private readonly string _baseUrl;
         private readonly HttpClient _client;
@@ -91,8 +98,35 @@ namespace Piranha.Acceptance.Drivers
             }
         }
 
+        /// <summary>Posts a JSON body to a path of the site.</summary>
+        /// <param name="target">The site-relative path, e.g. /api/post/comments/{id}.</param>
+        /// <param name="json">The JSON request body.</param>
+        /// <returns>The observation: status, body and, when the response names one, the media type.</returns>
+        public Result PostJson(string target, string json)
+        {
+            try
+            {
+                using (var content = new StringContent(json, Encoding.UTF8, "application/json"))
+                {
+                    var response = _client.PostAsync(_baseUrl + target, content).GetAwaiter().GetResult();
+                    var body = response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
+                    var observation = new Dictionary<string, object> { [StatusKey] = (int)response.StatusCode, [BodyKey] = body };
+                    var mediaType = response.Content.Headers.ContentType?.MediaType;
+                    if (mediaType != null)
+                    {
+                        observation[ContentTypeKey] = mediaType;
+                    }
+                    return new Result(response.IsSuccessStatusCode, observation);
+                }
+            }
+            catch (HttpRequestException ex)
+            {
+                return new Result(false, new Dictionary<string, object> { ["error"] = ex.Message });
+            }
+        }
+
         /// <summary>Runs a named seeding operation against the in-process host; the running site has none.</summary>
-        /// <param name="action">The operation: CreateArchive or CreatePost.</param>
+        /// <param name="action">The operation: CreateArchive, CreatePost, CreateComment or SetCommentsPageSize.</param>
         /// <param name="parameters">The arguments.</param>
         /// <returns>The observation, or a failed result for an unknown operation.</returns>
         public Result Exec(string action, IReadOnlyDictionary<string, object> parameters)
@@ -122,8 +156,30 @@ namespace Piranha.Acceptance.Drivers
                     Optional<string>(parameters, "category"),
                     Optional<string>(parameters, "slug"),
                     Optional<IEnumerable<string>>(parameters, "tags"),
-                    Optional<string>(parameters, "permission"));
+                    Optional<string>(parameters, "permission"),
+                    Optional<bool?>(parameters, "enableComments"),
+                    Optional<int?>(parameters, "closeCommentsAfterDays"));
                 return new Result(true, new Dictionary<string, object> { ["postId"] = id });
+            }
+            if (_host != null && action == CreateCommentAction)
+            {
+                var id = _host.CreateComment(
+                    (Guid)parameters["postId"],
+                    (bool)parameters["approved"],
+                    (DateTime)parameters["created"],
+                    (string)parameters["author"],
+                    Optional<string>(parameters, "body"),
+                    Optional<string>(parameters, "email"),
+                    Optional<string>(parameters, "url"),
+                    Optional<string>(parameters, "userId"),
+                    Optional<string>(parameters, "ipAddress"),
+                    Optional<string>(parameters, "userAgent"));
+                return new Result(true, new Dictionary<string, object> { ["commentId"] = id });
+            }
+            if (_host != null && action == SetCommentsPageSizeAction)
+            {
+                _host.SetCommentsPageSize((int)parameters["pageSize"]);
+                return new Result(true, new Dictionary<string, object>());
             }
             return new Result(false, new Dictionary<string, object> { ["error"] = "HttpDriver has no action " + action });
         }

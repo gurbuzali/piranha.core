@@ -245,6 +245,8 @@ namespace Piranha.Acceptance.Drivers
         /// <param name="slug">The post slug; null lets Piranha derive it from the title.</param>
         /// <param name="tags">The tag titles of the post, or null for none.</param>
         /// <param name="permission">A public permission the post requires, or null for none.</param>
+        /// <param name="enableComments">Whether comments are enabled; null keeps the default.</param>
+        /// <param name="closeCommentsAfterDays">Days after publication when comments close; null keeps the default (never).</param>
         /// <returns>The post id.</returns>
         public Guid CreatePost(
             Guid archiveId,
@@ -255,7 +257,9 @@ namespace Piranha.Acceptance.Drivers
             string category = null,
             string slug = null,
             System.Collections.Generic.IEnumerable<string> tags = null,
-            string permission = null)
+            string permission = null,
+            bool? enableComments = null,
+            int? closeCommentsAfterDays = null)
         {
             using (var scope = _server.Services.CreateScope())
             {
@@ -268,6 +272,14 @@ namespace Piranha.Acceptance.Drivers
                 post.Excerpt = excerpt;
                 post.Category = new Taxonomy { Title = category ?? "Acceptance" };
                 post.Published = published;
+                if (enableComments.HasValue)
+                {
+                    post.EnableComments = enableComments.Value;
+                }
+                if (closeCommentsAfterDays.HasValue)
+                {
+                    post.CloseCommentsAfterDays = closeCommentsAfterDays.Value;
+                }
                 if (tags != null)
                 {
                     foreach (var tag in tags)
@@ -285,6 +297,70 @@ namespace Piranha.Acceptance.Drivers
                 }
                 api.Posts.SaveAsync(post).GetAwaiter().GetResult();
                 return post.Id;
+            }
+        }
+
+        /// <summary>
+        /// Stores a comment on a post exactly as given (through the manager path, so no approval rule applies).
+        /// </summary>
+        /// <param name="postId">The post id.</param>
+        /// <param name="approved">Whether the comment is approved.</param>
+        /// <param name="created">The creation date; use a fixed past date.</param>
+        /// <param name="author">The author name.</param>
+        /// <param name="body">The comment text; null derives one from the author.</param>
+        /// <param name="email">The email address; null uses a default one.</param>
+        /// <param name="url">The author's url, or null for none.</param>
+        /// <param name="userId">The user id, or null for none.</param>
+        /// <param name="ipAddress">The IP address, or null for none.</param>
+        /// <param name="userAgent">The user agent, or null for none.</param>
+        /// <returns>The comment id.</returns>
+        public Guid CreateComment(
+            Guid postId,
+            bool approved,
+            DateTime created,
+            string author,
+            string body = null,
+            string email = null,
+            string url = null,
+            string userId = null,
+            string ipAddress = null,
+            string userAgent = null)
+        {
+            using (var scope = _server.Services.CreateScope())
+            {
+                var api = scope.ServiceProvider.GetRequiredService<IApi>();
+                var comment = new PostComment
+                {
+                    Id = Guid.NewGuid(),
+                    ContentId = postId,
+                    IsApproved = approved,
+                    Created = created,
+                    Author = author,
+                    Body = body ?? "Comment by " + author,
+                    Email = email ?? "commenter@example.org",
+                    Url = url,
+                    UserId = userId,
+                    IpAddress = ipAddress,
+                    UserAgent = userAgent
+                };
+                api.Posts.SaveCommentAsync(postId, comment).GetAwaiter().GetResult();
+                return comment.Id;
+            }
+        }
+
+        /// <summary>
+        /// Sets the CommentsPageSize setting. The setting lives in the shared database, so a test that depends on it sets it itself.
+        /// </summary>
+        /// <param name="pageSize">The default comment page size.</param>
+        public void SetCommentsPageSize(int pageSize)
+        {
+            using (var scope = _server.Services.CreateScope())
+            {
+                var api = scope.ServiceProvider.GetRequiredService<IApi>();
+                using (var config = new Config(api))
+                {
+                    config.CommentsPageSize = pageSize;
+                }
             }
         }
 
