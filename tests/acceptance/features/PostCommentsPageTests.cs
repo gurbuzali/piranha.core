@@ -26,7 +26,7 @@ namespace Piranha.Acceptance.Features
 
         // AC-010
         // aura-scenario: Scenario: The post page comment form is refused for closed or unpublished posts
-        // aura-scenario: b696ff2c-1ab3-4b07-9a53-654401300430
+        // aura-scenario: 57dfe3a6-f17e-4432-8bb1-bc8d9a79c53d
         [Fact]
         public void PostPage_CommentsDisabled_RefusesAndSavesNothing()
         {
@@ -40,7 +40,7 @@ namespace Piranha.Acceptance.Features
 
         // AC-010
         // aura-scenario: Scenario: The post page comment form is refused for closed or unpublished posts
-        // aura-scenario: b696ff2c-1ab3-4b07-9a53-654401300430
+        // aura-scenario: 57dfe3a6-f17e-4432-8bb1-bc8d9a79c53d
         [Fact]
         public void PostPage_CommentsClosed_RefusesAndSavesNothing()
         {
@@ -55,7 +55,7 @@ namespace Piranha.Acceptance.Features
 
         // AC-010
         // aura-scenario: Scenario: The post page comment form is refused for closed or unpublished posts
-        // aura-scenario: b696ff2c-1ab3-4b07-9a53-654401300430
+        // aura-scenario: f70b72b9-60aa-4d3d-bc62-1310db10aabf
         [Fact]
         public void PostPage_PostNotPublished_RefusesAndSavesNothing()
         {
@@ -69,7 +69,7 @@ namespace Piranha.Acceptance.Features
 
         // AC-015
         // aura-scenario: Scenario: A held comment shows a notice after the redirect
-        // aura-scenario: ee3b8537-1662-4084-a6c6-eaf1eb22d949
+        // aura-scenario: 059937e3-0123-4684-ba77-66992205f85d
         [Fact]
         public void PostPage_HeldComment_ShowsNoticeOnceAfterTheRedirect()
         {
@@ -83,7 +83,7 @@ namespace Piranha.Acceptance.Features
 
         // AC-015
         // aura-scenario: Scenario: A held comment shows a notice after the redirect
-        // aura-scenario: ee3b8537-1662-4084-a6c6-eaf1eb22d949
+        // aura-scenario: 19d7ecd4-97a9-4eba-b92a-f6da5b5df8a9
         [Fact]
         public void PostPage_ApprovedComment_ShowsNoNotice()
         {

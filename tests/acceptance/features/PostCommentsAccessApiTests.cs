@@ -30,23 +30,27 @@ namespace Piranha.Acceptance.Features
 
         // AC-006
         // aura-scenario: Scenario: Both endpoints answer 404 for unknown, draft, future-dated and permission-hidden posts
+        // aura-scenario: a04fa3eb-1656-40c8-a0ff-804b89b089a4
         [Fact]
         public void Comments_UnknownPostId_BothEndpointsAnswerNotFound() => AssertBothAnswerNotFound(null);
 
         // AC-006
         // aura-scenario: Scenario: Both endpoints answer 404 for unknown, draft, future-dated and permission-hidden posts
+        // aura-scenario: a04fa3eb-1656-40c8-a0ff-804b89b089a4
         [Fact]
         public void Comments_DraftPost_BothEndpointsAnswerNotFound() =>
             AssertBothAnswerNotFound(RelatedPostSeed.Draft("Draft post", "Access"));
 
         // AC-006
         // aura-scenario: Scenario: Both endpoints answer 404 for unknown, draft, future-dated and permission-hidden posts
+        // aura-scenario: a04fa3eb-1656-40c8-a0ff-804b89b089a4
         [Fact]
         public void Comments_FutureDatedPost_BothEndpointsAnswerNotFound() =>
             AssertBothAnswerNotFound(RelatedPostSeed.FutureDated("Future post", "Access"));
 
         // AC-006
         // aura-scenario: Scenario: Both endpoints answer 404 for unknown, draft, future-dated and permission-hidden posts
+        // aura-scenario: 70b68363-a853-48be-91bd-59aba5790ac7
         [Fact]
         public void Comments_PublishedPostWithPermissionTheCallerLacks_BothEndpointsAnswerNotFound() =>
             AssertBothAnswerNotFound(RelatedPostSeed.Published("Members post", Past, "Access").WithPermission(WebApiTestHost.MembersPermission));
@@ -67,6 +71,7 @@ namespace Piranha.Acceptance.Features
 
         // AC-017
         // aura-scenario: Scenario: Both endpoints apply the access check of the post list endpoint
+        // aura-scenario: a8b5487d-ac36-419a-b114-4346c7071e53
         [Fact]
         public void Comments_AnonymousAccessOffAndCallerWithoutPermission_BothEndpointsAnswerUnauthorizedLikeList()
         {
@@ -79,6 +84,7 @@ namespace Piranha.Acceptance.Features
 
         // AC-017
         // aura-scenario: Scenario: Both endpoints apply the access check of the post list endpoint
+        // aura-scenario: a974a401-8061-44f7-a26f-5ac573d49882
         [Fact]
         public void Comments_AnonymousAccessOffAndCallerWithPermission_ListsComments()
         {

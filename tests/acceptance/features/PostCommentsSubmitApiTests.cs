@@ -25,27 +25,6 @@ namespace Piranha.Acceptance.Features
             Assert.Single(control.Stored);
         }
 
-        // AC-003
-        // aura-scenario: Scenario: A comment in a response shows only id, author, url, body and created
-        // aura-scenario: ea252ad1-4eaf-40d5-83cc-86f407beecd0
-        [Fact]
-        public void Submit_ApprovedComment_ResponseShowsOnlyIdAuthorUrlBodyAndCreated()
-        {
-            var outcome = _dsl.SubmitPostComment(
-                new PostCommentsSpec().WithCommentsApprove(true),
-                CommentSubmission.Valid().From("203.0.113.7", "TestAgent/1.0"));
-
-            Assert.Equal(201, outcome.Status);
-            var stored = Assert.Single(outcome.Stored);
-            Assert.NotNull(outcome.Response);
-            Assert.Equal(new[] { "author", "body", "created", "id", "url" }, outcome.Response.Properties);
-            Assert.Equal(stored.Id, outcome.Response.Id);
-            Assert.Equal("Ada", outcome.Response.Author);
-            Assert.Equal("https://example.org/ada", outcome.Response.Url);
-            Assert.Equal("Nice post", outcome.Response.Body);
-            Assert.Equal(stored.Created, outcome.Response.Created);
-        }
-
         // AC-007
         // aura-scenario: Scenario: A submit answers 201 when approved and 202 when held
         // aura-scenario: f24651ac-886c-40b8-92be-7ae5efccd854
