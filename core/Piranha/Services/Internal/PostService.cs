@@ -642,6 +642,33 @@ internal sealed class PostService : IPostService
     }
 
     /// <summary>
+    /// Gets one page of the approved comments of the post, newest first, together
+    /// with the total number of approved comments.
+    /// </summary>
+    /// <param name="postId">The unique post id</param>
+    /// <param name="index">The zero-based page index</param>
+    /// <param name="pageSize">The optional page size, defaults to the configured comments page size</param>
+    /// <returns>The comment page</returns>
+    public async Task<PostCommentPage> GetApprovedCommentsPageAsync(Guid postId, int index = 0, int? pageSize = null)
+    {
+        if (!pageSize.HasValue)
+        {
+            using (var config = new Config(_paramService))
+            {
+                pageSize = config.CommentsPageSize;
+            }
+        }
+
+        var page = await _repo.GetApprovedCommentsPage(postId, index, pageSize.Value).ConfigureAwait(false);
+
+        foreach (var comment in page.Comments)
+        {
+            App.Hooks.OnLoad<Comment>(comment);
+        }
+        return page;
+    }
+
+    /// <summary>
     /// Gets the comments available for the post with the specified id.
     /// </summary>
     /// <param name="postId">The unique post id</param>
@@ -701,6 +728,12 @@ internal sealed class PostService : IPostService
 
         if (post != null)
         {
+            // The verified (visitor) path only saves to posts that accept comments
+            if (verify && !PostCommentRule.AcceptsComments(post))
+            {
+                throw new CommentsNotAcceptedException(postId);
+            }
+
             // Ensure id
             if (model.Id == Guid.Empty)
             {

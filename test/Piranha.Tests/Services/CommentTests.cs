@@ -573,4 +573,169 @@ public class CommentTests : BaseTestsAsync
         Assert.Equal(0, page.Total);
         Assert.Empty(page.Comments);
     }
+
+    private async Task<Guid> CreateServicePost(DateTime? published, bool enabled, int closeAfterDays)
+    {
+        using (var api = CreateApi())
+        {
+            var post = await BlogPost.CreateAsync(api);
+            post.Id = Guid.NewGuid();
+            post.BlogId = BLOG_ID;
+            post.Category = "The Category";
+            post.Title = "Comment rule post " + post.Id;
+            post.Published = published;
+            post.EnableComments = enabled;
+            post.CloseCommentsAfterDays = closeAfterDays;
+            await api.Posts.SaveAsync(post);
+            return post.Id;
+        }
+    }
+
+    private static PostComment NewComment(Guid? id = null)
+    {
+        return new PostComment
+        {
+            Id = id ?? Guid.NewGuid(),
+            Author = "John Doe",
+            Email = "john@doe.com",
+            Body = "Integer posuere erat a ante venenatis dapibus posuere velit aliquet."
+        };
+    }
+
+    public static IEnumerable<object[]> RefusedPosts()
+    {
+        yield return new object[] { "draft" };
+        yield return new object[] { "future" };
+        yield return new object[] { "disabled" };
+        yield return new object[] { "closed" };
+    }
+
+    private Task<Guid> CreateRefusedPost(string kind)
+    {
+        return kind switch
+        {
+            "draft" => CreateServicePost(null, true, 0),
+            "future" => CreateServicePost(DateTime.Now.AddDays(1), true, 0),
+            "disabled" => CreateServicePost(DateTime.Now.AddDays(-1), false, 0),
+            _ => CreateServicePost(DateTime.Now.AddDays(-10), true, 1)
+        };
+    }
+
+    [Theory]
+    [MemberData(nameof(RefusedPosts))]
+    public async Task SaveCommentAndVerifyThrowsAndSavesNothingWhenPostRefuses(string kind)
+    {
+        var postId = await CreateRefusedPost(kind);
+        var hooked = 0;
+
+        try
+        {
+            Piranha.App.Hooks.Comments.RegisterOnValidate(m => hooked++);
+            Piranha.App.Hooks.Comments.RegisterOnBeforeSave(m => hooked++);
+            Piranha.App.Hooks.Comments.RegisterOnAfterSave(m => hooked++);
+
+            using (var api = CreateApi())
+            {
+                var id = Guid.NewGuid();
+
+                var ex = await Assert.ThrowsAsync<CommentsNotAcceptedException>(() =>
+                    api.Posts.SaveCommentAndVerifyAsync(postId, NewComment(id)));
+
+                Assert.Equal(postId, ex.PostId);
+                Assert.Equal(0, hooked);
+                Assert.Null(await api.Posts.GetCommentByIdAsync(id));
+            }
+        }
+        finally
+        {
+            Piranha.App.Hooks.Comments.Clear();
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(RefusedPosts))]
+    public async Task SaveCommentWithoutVerifyStillSavesOnAnyPost(string kind)
+    {
+        var postId = await CreateRefusedPost(kind);
+
+        using (var api = CreateApi())
+        {
+            var id = Guid.NewGuid();
+
+            await api.Posts.SaveCommentAsync(postId, NewComment(id));
+
+            Assert.NotNull(await api.Posts.GetCommentByIdAsync(id));
+        }
+    }
+
+    [Fact]
+    public async Task ApprovedCommentsPageUsesConfiguredPageSizeAndRunsOnLoad()
+    {
+        var postId = await CreateServicePost(DateTime.Now.AddDays(-1), true, 0);
+        var loaded = 0;
+
+        try
+        {
+            using (var api = CreateApi())
+            {
+                using (var config = new Piranha.Config(api))
+                {
+                    config.CommentsPageSize = 2;
+                }
+
+                var now = DateTime.Now;
+                for (var n = 0; n < 5; n++)
+                {
+                    var c = NewComment();
+                    c.IsApproved = true;
+                    c.Created = now.AddMinutes(-n - 1);
+                    await api.Posts.SaveCommentAsync(postId, c);
+                }
+                var held = NewComment();
+                held.IsApproved = false;
+                await api.Posts.SaveCommentAsync(postId, held);
+
+                Piranha.App.Hooks.Comments.RegisterOnLoad(m => loaded++);
+
+                var page = await api.Posts.GetApprovedCommentsPageAsync(postId);
+
+                Assert.Equal(5, page.Total);
+                Assert.Equal(2, page.Comments.Count);
+                Assert.Equal(2, loaded);
+
+                loaded = 0;
+                page = await api.Posts.GetApprovedCommentsPageAsync(postId, 1, 3);
+
+                Assert.Equal(5, page.Total);
+                Assert.Equal(2, page.Comments.Count);
+                Assert.Equal(2, loaded);
+            }
+        }
+        finally
+        {
+            Piranha.App.Hooks.Comments.Clear();
+        }
+    }
+
+    [Theory]
+    [InlineData(true, 1)]
+    [InlineData(false, 0)]
+    public async Task VerifiedSaveUpdatesCommentCountOnlyWhenApproved(bool approve, int expectedIncrease)
+    {
+        using (var api = CreateApi())
+        {
+            using (var config = new Piranha.Config(api))
+            {
+                config.CommentsApprove = approve;
+            }
+
+            var count = (await api.Posts.GetByIdAsync(BLOGPOST_ID)).CommentCount;
+
+            await api.Posts.SaveCommentAndVerifyAsync(BLOGPOST_ID, NewComment());
+
+            var newCount = (await api.Posts.GetByIdAsync(BLOGPOST_ID)).CommentCount;
+
+            Assert.Equal(count + expectedIncrease, newCount);
+        }
+    }
 }
