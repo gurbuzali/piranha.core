@@ -153,6 +153,69 @@ public class PostApiController : Controller
     }
 
     /// <summary>
+    /// Searches the published posts of the archive with the specified
+    /// id for the given text and returns one page of matches as post
+    /// info models together with the total number of matches.
+    /// </summary>
+    /// <param name="archiveId">The archive id</param>
+    /// <param name="q">The search text</param>
+    /// <param name="index">The zero-based page, 0 if omitted</param>
+    /// <param name="pageSize">The page size, 10 if omitted</param>
+    /// <returns>The total match count and the post info models on the page</returns>
+    [HttpGet]
+    [Route("search/{archiveId:Guid}")]
+    public virtual async Task<IActionResult> Search(Guid archiveId, string q = null, int index = 0, int pageSize = DefaultPageSize)
+    {
+        if (!Module.AllowAnonymousAccess)
+        {
+            if (!(await _auth.AuthorizeAsync(User, Permissions.Posts)).Succeeded)
+            {
+                return Unauthorized();
+            }
+        }
+
+        if (index < 0 || pageSize < MinimumPageSize)
+        {
+            return BadRequest();
+        }
+
+        if (PostSearch.GetTerms(q).Length == 0)
+        {
+            return BadRequest();
+        }
+
+        var archive = await _api.Pages.GetByIdAsync<PageInfo>(archiveId);
+        if (archive == null || App.PageTypes.GetById(archive.TypeId)?.IsArchive != true)
+        {
+            return NotFound();
+        }
+
+        var hidden = await GetHiddenPermissionsAsync();
+
+        return Json(await _api.Posts.SearchPublishedAsync<PostInfo>(archiveId, q, index, pageSize, hidden));
+    }
+
+    /// <summary>
+    /// Gets the names of the registered public permissions the current
+    /// user is not authorized for.
+    /// </summary>
+    /// <returns>The hidden permission names</returns>
+    private async Task<IList<string>> GetHiddenPermissionsAsync()
+    {
+        var hidden = new List<string>();
+
+        foreach (var permission in App.Permissions.GetPublicPermissions())
+        {
+            if (!(await _auth.AuthorizeAsync(User, permission.Name)).Succeeded)
+            {
+                hidden.Add(permission.Name);
+            }
+        }
+
+        return hidden;
+    }
+
+    /// <summary>
     /// Gets the posts related to the post with the specified id as
     /// post info models.
     /// </summary>
