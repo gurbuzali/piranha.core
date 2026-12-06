@@ -45,4 +45,19 @@ public interface IArchiveService
     Task<PostArchive<T>> GetByIdAsync<T>(Guid archiveId, int? currentPage = 1,
         Guid? categoryId = null, Guid? tagId = null, int? year = null, int? month = null, int? pageSize = null)
         where T : Models.PostBase;
+
+    /// <summary>
+    /// Searches the published posts of the specified archive page. A page past the
+    /// last one gives the last page.
+    /// </summary>
+    /// <param name="archiveId">The unique archive page id</param>
+    /// <param name="text">The search text</param>
+    /// <param name="currentPage">The optional page number</param>
+    /// <param name="pageSize">The optional page size. If not provided, this will be read from config</param>
+    /// <param name="hiddenPermissions">Permissions that exclude a post from the result</param>
+    /// <typeparam name="T">The post type</typeparam>
+    /// <returns>The post archive holding the matches of the requested page</returns>
+    Task<PostArchive<T>> SearchAsync<T>(Guid archiveId, string text, int? currentPage = 1,
+        int? pageSize = null, IEnumerable<string> hiddenPermissions = null)
+        where T : Models.PostBase;
 }
