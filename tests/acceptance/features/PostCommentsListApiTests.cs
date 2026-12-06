@@ -83,6 +83,18 @@ namespace Piranha.Acceptance.Features
             Assert.Equal(created, comment.Created);
         }
 
+        // AC-003
+        // aura-scenario: ea252ad1-4eaf-40d5-83cc-86f407beecd0
+        [Fact]
+        public void Comments_SubmittedApprovedComment_ReturnsOnlyIdAuthorUrlBodyAndCreated()
+        {
+            var outcome = _dsl.SubmitPostComment(SubmitSpec.OpenPost(), CommentSubmission.Valid());
+
+            Assert.Equal(201, outcome.Status);
+            Assert.NotNull(outcome.Comment);
+            Assert.Equal(CommentProperties, outcome.Comment.Properties);
+        }
+
         // AC-004
         // aura-scenario: Scenario: A post with comments disabled lists no comments
         // aura-scenario: aa8f834d-dee0-40e8-9cea-85fd57a6fe92
