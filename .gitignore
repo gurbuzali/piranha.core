@@ -286,3 +286,4 @@ AGENTS.md
 CLAUDE.md
 acceptance/README.md
 memory/*
+.code-review-graphignore
