@@ -1443,4 +1443,78 @@ public class PostTests : BaseTestsAsync
         Assert.Equal(expectedTerms, terms.Length);
         Assert.All(terms, t => Assert.Equal(t.ToLowerInvariant(), t));
     }
+
+    [Fact]
+    public async Task SearchPublishedAsyncReturnsPostInfoNewestFirstWithTheFullTotal()
+    {
+        await WithRelatedArchives(async (api, a, b) =>
+        {
+            for (var i = 0; i < 5; i++)
+            {
+                await SaveSearchPost(api, a, "Rust " + i, "Excerpt " + i, Day0.AddDays(i), tags: new[] { "tag" + i });
+            }
+
+            var result = await api.Posts.SearchPublishedAsync<Models.PostInfo>(a, "rust", 0, SearchPageSize);
+
+            Assert.Equal(5, result.Total);
+            Assert.Equal(new[] { "Rust 4", "Rust 3", "Rust 2" }, result.Posts.Select(p => p.Title));
+            Assert.All(result.Posts, p =>
+            {
+                Assert.Equal("Cat", p.Category.Title);
+                Assert.Single(p.Tags);
+            });
+        });
+    }
+
+    [Fact]
+    public async Task SearchPublishedAsyncLoadsTheSecondPageWithoutTheFirst()
+    {
+        await WithRelatedArchives(async (api, a, b) =>
+        {
+            for (var i = 0; i < 5; i++)
+            {
+                await SaveSearchPost(api, a, "Rust " + i, published: Day0.AddDays(i));
+            }
+
+            var result = await api.Posts.SearchPublishedAsync<Models.PostInfo>(a, "rust", 1, SearchPageSize);
+
+            Assert.Equal(5, result.Total);
+            Assert.Equal(new[] { "Rust 1", "Rust 0" }, result.Posts.Select(p => p.Title));
+        });
+    }
+
+    [Fact]
+    public async Task SearchPublishedAsyncLeavesOutPostsWithAHiddenPermission()
+    {
+        await WithRelatedArchives(async (api, a, b) =>
+        {
+            await SaveSearchPost(api, a, "Rust open");
+            await SaveSearchPost(api, a, "Rust closed", permissions: new[] { "Secret" });
+
+            var result = await api.Posts.SearchPublishedAsync<Models.PostInfo>(a, "rust", 0, 10, new[] { "Secret" });
+
+            Assert.Equal(1, result.Total);
+            Assert.Equal("Rust open", Assert.Single(result.Posts).Title);
+        });
+    }
+
+    [Theory]
+    [InlineData("a", 10)]
+    [InlineData("  ", 10)]
+    [InlineData(null, 10)]
+    [InlineData("rust", 0)]
+    [InlineData("rust", -1)]
+    public async Task SearchPublishedAsyncWithShortTextOrNoRoomForPostsIsEmpty(string text, int pageSize)
+    {
+        await WithRelatedArchives(async (api, a, b) =>
+        {
+            await SaveSearchPost(api, a, "Rust one");
+
+            var result = await api.Posts.SearchPublishedAsync<Models.PostInfo>(a, text, 0, pageSize);
+
+            Assert.NotNull(result);
+            Assert.Equal(0, result.Total);
+            Assert.Empty(result.Posts);
+        });
+    }
 }
