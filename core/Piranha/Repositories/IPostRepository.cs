@@ -101,6 +101,16 @@ public interface IPostRepository
         int page, int pageSize);
 
     /// <summary>
+    /// Gets one page of the approved comments of the post with the specified
+    /// id, newest first, together with the total number of approved comments.
+    /// </summary>
+    /// <param name="postId">The unique post id</param>
+    /// <param name="index">The zero-based page to fetch</param>
+    /// <param name="pageSize">The page size</param>
+    /// <returns>The page of comments and the total</returns>
+    Task<PostCommentPage> GetApprovedCommentsPage(Guid postId, int index, int pageSize);
+
+    /// <summary>
     /// Gets the pending comments available for the post with the specified id.
     /// </summary>
     /// <param name="postId">The unique post id</param>

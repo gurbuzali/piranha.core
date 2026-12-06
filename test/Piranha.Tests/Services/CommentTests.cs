@@ -56,6 +56,9 @@ public class CommentTests : BaseTestsAsync
     {
         using (var api = CreateApi())
         {
+            // Initialize the app so the class does not depend on another test class having done it
+            Piranha.App.Init(api);
+
             // Import content types
             new ContentTypeBuilder(api)
                 .AddType(typeof(BlogArchive))
@@ -407,5 +410,183 @@ public class CommentTests : BaseTestsAsync
             Assert.NotNull(comment);
             Assert.False(comment.IsApproved);
         }
+    }
+
+    [Theory]
+    [InlineData(-10, true, 0, true)]
+    [InlineData(-10, true, 30, true)]
+    [InlineData(-10, true, 5, false)]
+    [InlineData(-10, false, 0, false)]
+    [InlineData(null, true, 0, false)]
+    [InlineData(10, true, 0, false)]
+    [InlineData(10, false, 0, false)]
+    public void PostCommentRuleAcceptsComments(int? publishedDaysFromNow, bool enabled, int closeAfterDays, bool expected)
+    {
+        var post = new BlogPost
+        {
+            EnableComments = enabled,
+            CloseCommentsAfterDays = closeAfterDays,
+            Published = publishedDaysFromNow.HasValue ? DateTime.Now.AddDays(publishedDaysFromNow.Value) : null
+        };
+
+        Assert.Equal(expected, PostCommentRule.AcceptsComments(post));
+    }
+
+    [Fact]
+    public void PostCommentRuleRefusesMissingPost()
+    {
+        Assert.False(PostCommentRule.AcceptsComments(null));
+    }
+
+    [Fact]
+    public void CommentsNotAcceptedExceptionNamesThePost()
+    {
+        var id = Guid.NewGuid();
+
+        var ex = new CommentsNotAcceptedException(id);
+
+        Assert.IsAssignableFrom<InvalidOperationException>(ex);
+        Assert.Contains(id.ToString(), ex.Message);
+    }
+
+    [Fact]
+    public async Task ApprovedCommentsPageReturnsApprovedOnlyNewestFirst()
+    {
+        using (var api = CreateApi())
+        {
+            await SaveTestComment(api, BLOGPOST_ID, "Alice", Day(1), true);
+            await SaveTestComment(api, BLOGPOST_ID, "Cara", Day(3), true);
+            await SaveTestComment(api, BLOGPOST_ID, "Bob", Day(2), true);
+            await SaveTestComment(api, BLOGPOST_ID, "Held", Day(4), false);
+            await SaveTestComment(api, NEWSPOST_ID, "Other post", Day(5), true);
+
+            var page = await GetPostRepository().GetApprovedCommentsPage(BLOGPOST_ID, 0, 10);
+
+            Assert.Equal(3, page.Total);
+            Assert.Equal(new[] { "Cara", "Bob", "Alice" }, page.Comments.Select(c => c.Author).ToArray());
+            Assert.All(page.Comments, c => Assert.Equal(BLOGPOST_ID, c.ContentId));
+        }
+    }
+
+    [Fact]
+    public async Task ApprovedCommentsPageMapsTheCommentFields()
+    {
+        using (var api = CreateApi())
+        {
+            var id = Guid.NewGuid();
+            await api.Posts.SaveCommentAsync(BLOGPOST_ID, new PostComment
+            {
+                Id = id,
+                UserId = "user-1",
+                Author = "Dana",
+                Email = "dana@example.org",
+                Url = "https://dana.example.org",
+                Body = "A fine post",
+                Created = Day(7),
+                IsApproved = true
+            });
+
+            var page = await GetPostRepository().GetApprovedCommentsPage(BLOGPOST_ID, 0, 10);
+
+            var comment = Assert.Single(page.Comments);
+            Assert.IsType<PostComment>(comment);
+            Assert.Equal(id, comment.Id);
+            Assert.Equal("user-1", comment.UserId);
+            Assert.Equal("Dana", comment.Author);
+            Assert.Equal("dana@example.org", comment.Email);
+            Assert.Equal("https://dana.example.org", comment.Url);
+            Assert.Equal("A fine post", comment.Body);
+            Assert.Equal(Day(7), comment.Created);
+            Assert.True(comment.IsApproved);
+        }
+    }
+
+    [Fact]
+    public async Task ApprovedCommentsPageOrdersEqualCreatedDatesStably()
+    {
+        using (var api = CreateApi())
+        {
+            for (var i = 0; i < 3; i++)
+            {
+                await SaveTestComment(api, BLOGPOST_ID, "Same " + i, Day(1), true);
+            }
+            var repo = GetPostRepository();
+
+            var all = (await repo.GetApprovedCommentsPage(BLOGPOST_ID, 0, 10)).Comments.Select(c => c.Id).ToList();
+            var again = (await repo.GetApprovedCommentsPage(BLOGPOST_ID, 0, 10)).Comments.Select(c => c.Id).ToList();
+            var first = (await repo.GetApprovedCommentsPage(BLOGPOST_ID, 0, 2)).Comments.Select(c => c.Id).ToList();
+            var second = (await repo.GetApprovedCommentsPage(BLOGPOST_ID, 1, 2)).Comments.Select(c => c.Id).ToList();
+
+            Assert.Equal(3, all.Count);
+            Assert.Equal(all, again);
+            Assert.Equal(all, first.Concat(second).ToList());
+        }
+    }
+
+    [Fact]
+    public async Task ApprovedCommentsPageCountsAllButReturnsOnlyPageSizeRows()
+    {
+        using (var api = CreateApi())
+        {
+            for (var i = 0; i < 25; i++)
+            {
+                await SaveTestComment(api, BLOGPOST_ID, "Commenter " + i, Day(1).AddHours(i), true);
+            }
+            var repo = GetPostRepository();
+
+            var first = await repo.GetApprovedCommentsPage(BLOGPOST_ID, 0, 10);
+            var third = await repo.GetApprovedCommentsPage(BLOGPOST_ID, 2, 10);
+            var beyond = await repo.GetApprovedCommentsPage(BLOGPOST_ID, 3, 10);
+
+            Assert.Equal(10, first.Comments.Count);
+            Assert.Equal(25, first.Total);
+            Assert.Equal(5, third.Comments.Count);
+            Assert.Equal(25, third.Total);
+            Assert.Empty(beyond.Comments);
+            Assert.Equal(25, beyond.Total);
+        }
+    }
+
+    [Fact]
+    public async Task ApprovedCommentsPageBeyondAnyOffsetIsEmptyWithTheTotal()
+    {
+        using (var api = CreateApi())
+        {
+            await SaveTestComment(api, BLOGPOST_ID, "Alice", Day(1), true);
+
+            var page = await GetPostRepository().GetApprovedCommentsPage(BLOGPOST_ID, int.MaxValue, 100);
+
+            Assert.Empty(page.Comments);
+            Assert.Equal(1, page.Total);
+        }
+    }
+
+    [Fact]
+    public async Task ApprovedCommentsPageOfAPostWithoutCommentsIsEmpty()
+    {
+        var page = await GetPostRepository().GetApprovedCommentsPage(BLOGPOST_ID, 0, 10);
+
+        Assert.Equal(0, page.Total);
+        Assert.Empty(page.Comments);
+    }
+
+    private static DateTime Day(int day) => new DateTime(2001, 1, day, 12, 0, 0);
+
+    private Piranha.Repositories.IPostRepository GetPostRepository()
+    {
+        return new Piranha.Repositories.PostRepository(GetDb(),
+            new Piranha.Services.ContentServiceFactory(new Piranha.Services.ContentFactory(_services)));
+    }
+
+    private static Task SaveTestComment(IApi api, Guid postId, string author, DateTime created, bool approved)
+    {
+        return api.Posts.SaveCommentAsync(postId, new PostComment
+        {
+            Author = author,
+            Email = "commenter@example.org",
+            Body = "Comment by " + author,
+            Created = created,
+            IsApproved = approved
+        });
     }
 }

@@ -294,6 +294,57 @@ internal class PostRepository : IPostRepository
     }
 
     /// <summary>
+    /// Gets one page of the approved comments of the post with the specified
+    /// id, newest first, together with the total number of approved comments.
+    /// </summary>
+    /// <param name="postId">The unique post id</param>
+    /// <param name="index">The zero-based page to fetch</param>
+    /// <param name="pageSize">The page size</param>
+    /// <returns>The page of comments and the total</returns>
+    public async Task<Models.PostCommentPage> GetApprovedCommentsPage(Guid postId, int index, int pageSize)
+    {
+        var query = _db.PostComments
+            .AsNoTracking()
+            .Where(c => c.PostId == postId && c.IsApproved);
+
+        var page = new Models.PostCommentPage
+        {
+            Total = await query.CountAsync().ConfigureAwait(false)
+        };
+
+        // A page whose offset does not fit an int lies beyond any possible last comment
+        var offset = (long)index * pageSize;
+        if (offset > int.MaxValue)
+        {
+            return page;
+        }
+
+        // Page in the database: Id breaks ties between comments created at the same time
+        var rows = await query
+            .OrderByDescending(c => c.Created)
+            .ThenByDescending(c => c.Id)
+            .Skip((int)offset)
+            .Take(pageSize)
+            .Select(c => new Models.PostComment
+            {
+                Id = c.Id,
+                ContentId = c.PostId,
+                UserId = c.UserId,
+                Author = c.Author,
+                Email = c.Email,
+                Url = c.Url,
+                IsApproved = c.IsApproved,
+                Body = c.Body,
+                Created = c.Created
+            })
+            .ToListAsync()
+            .ConfigureAwait(false);
+
+        page.Comments = rows.Cast<Models.Comment>().ToList();
+        return page;
+    }
+
+    /// <summary>
     /// Gets the pending comments available for the post with the specified id.
     /// </summary>
     /// <param name="postId">The unique post id</param>
