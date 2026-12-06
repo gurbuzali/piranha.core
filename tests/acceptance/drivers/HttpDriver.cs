@@ -41,6 +41,9 @@ namespace Piranha.Acceptance.Drivers
         /// <summary>Action reading every stored comment of a post (parameter: postId; observes comments as IReadOnlyList of Piranha.Models.Comment).</summary>
         public const string GetStoredCommentsAction = "GetStoredComments";
 
+        /// <summary>Action submitting a comment through the post page model, then viewing the page twice (parameters: postId, author, email, body, optional remoteIpAddress, userAgent; observes page as PageCommentResult).</summary>
+        public const string SubmitPageCommentAction = "SubmitPageComment";
+
         /// <summary>Action reading a post's CommentCount (parameter: postId; observes commentCount).</summary>
         public const string GetCommentCountAction = "GetCommentCount";
 
@@ -224,6 +227,17 @@ namespace Piranha.Acceptance.Drivers
             if (_host != null && action == GetStoredCommentsAction)
             {
                 return new Result(true, new Dictionary<string, object> { ["comments"] = _host.GetStoredComments((Guid)parameters["postId"]) });
+            }
+            if (_host != null && action == SubmitPageCommentAction)
+            {
+                var page = _host.SubmitCommentOnPage(
+                    (Guid)parameters["postId"],
+                    (string)parameters["author"],
+                    (string)parameters["email"],
+                    (string)parameters["body"],
+                    Optional<string>(parameters, "remoteIpAddress"),
+                    Optional<string>(parameters, "userAgent"));
+                return new Result(true, new Dictionary<string, object> { ["page"] = page });
             }
             if (_host != null && action == GetCommentCountAction)
             {

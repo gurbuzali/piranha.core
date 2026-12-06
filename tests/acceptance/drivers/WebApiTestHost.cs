@@ -10,10 +10,16 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Infrastructure;
+using PageContext = Microsoft.AspNetCore.Mvc.RazorPages.PageContext;
+using Microsoft.AspNetCore.Mvc.ViewFeatures;
+using Piranha.AspNetCore.Models;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Piranha.AspNetCore;
@@ -42,6 +48,31 @@ namespace Piranha.Acceptance.Drivers
     [PostType(Title = "Acceptance post")]
     public class AcceptancePost : Post<AcceptancePost>
     {
+    }
+
+    /// <summary>What the post page model did for a comment submit and the page views after it.</summary>
+    public sealed class PageCommentResult
+    {
+        /// <summary>Creates a result.</summary>
+        public PageCommentResult(int status, int storedCount, bool heldOnFirstView, bool heldOnSecondView)
+        {
+            Status = status;
+            StoredCount = storedCount;
+            HeldOnFirstView = heldOnFirstView;
+            HeldOnSecondView = heldOnSecondView;
+        }
+
+        /// <summary>Gets the status of the submit: 302 for the redirect, 403 for a refusal.</summary>
+        public int Status { get; }
+
+        /// <summary>Gets how many comments are stored for the post, approved or not.</summary>
+        public int StoredCount { get; }
+
+        /// <summary>Gets IsCommentHeld on the first page view after the submit.</summary>
+        public bool HeldOnFirstView { get; }
+
+        /// <summary>Gets IsCommentHeld on the next page view.</summary>
+        public bool HeldOnSecondView { get; }
     }
 
     /// <summary>
@@ -128,6 +159,9 @@ namespace Piranha.Acceptance.Drivers
                         services.AddPiranhaApi(o => o.AllowAnonymousAccess = allowAnonymousAccess);
                         services.AddAuthentication(CallerAuthHandler.Scheme)
                             .AddScheme<AuthenticationSchemeOptions, CallerAuthHandler>(CallerAuthHandler.Scheme, null);
+                        // The page model helper (AC-010, AC-015) loads posts through the site's model loader.
+                        services.TryAddScoped<IApplicationService, ApplicationService>();
+                        services.TryAddScoped<IModelLoader, ModelLoader>();
                         services.AddControllers().AddApplicationPart(typeof(PostApiController).Assembly);
                         if (siteRouting)
                         {
@@ -405,6 +439,130 @@ namespace Piranha.Acceptance.Drivers
             {
                 var api = scope.ServiceProvider.GetRequiredService<IApi>();
                 return new List<Comment>(api.Posts.GetAllCommentsAsync(postId, false, 0, 10000).GetAwaiter().GetResult());
+            }
+        }
+
+        /// <summary>
+        /// Drives the real <c>SinglePostWithComments&lt;AcceptancePost&gt;</c> page model over the host's services: a comment is submitted
+        /// through <c>OnPostSaveComment</c> and the page is then viewed twice through <c>OnGet</c> (each request gets its own page model and
+        /// context, sharing one in-memory TempData store like a browser following the redirect).
+        /// </summary>
+        /// <param name="postId">The post id.</param>
+        /// <param name="author">The comment author.</param>
+        /// <param name="email">The comment email.</param>
+        /// <param name="body">The comment body.</param>
+        /// <param name="remoteIpAddress">The IP address the request comes from.</param>
+        /// <param name="userAgent">The User-Agent header.</param>
+        /// <returns>The submit status, the stored comment count and the held flag of the first and second view.</returns>
+        public PageCommentResult SubmitCommentOnPage(Guid postId, string author, string email, string body, string remoteIpAddress, string userAgent)
+        {
+            var tempData = new InMemoryTempData();
+            var status = 0;
+            try
+            {
+                using (var scope = _server.Services.CreateScope())
+                {
+                    var model = CreatePageModel(scope.ServiceProvider, tempData, remoteIpAddress, userAgent);
+                    model.CommentAuthor = author;
+                    model.CommentEmail = email;
+                    model.CommentBody = body;
+                    status = StatusOf(model.OnPostSaveComment(postId).GetAwaiter().GetResult());
+                    tempData.Save();
+                }
+            }
+            catch (Exception)
+            {
+                // A handler that throws would answer 500 on the site.
+                status = 500;
+            }
+
+            var held = new bool[2];
+            for (var i = 0; i < held.Length; i++)
+            {
+                using (var scope = _server.Services.CreateScope())
+                {
+                    var model = CreatePageModel(scope.ServiceProvider, tempData, remoteIpAddress, userAgent);
+                    model.OnGet(postId).GetAwaiter().GetResult();
+                    held[i] = ReadIsCommentHeld(model);
+                    tempData.Save();
+                }
+            }
+            return new PageCommentResult(status, GetStoredComments(postId).Count, held[0], held[1]);
+        }
+
+        private static SinglePostWithComments<AcceptancePost> CreatePageModel(IServiceProvider services, ITempDataDictionary tempData, string remoteIpAddress, string userAgent)
+        {
+            var context = new DefaultHttpContext { RequestServices = services };
+            if (remoteIpAddress != null)
+            {
+                context.Connection.RemoteIpAddress = IPAddress.Parse(remoteIpAddress);
+            }
+            if (userAgent != null)
+            {
+                context.Request.Headers["User-Agent"] = userAgent;
+            }
+            return new SinglePostWithComments<AcceptancePost>(
+                services.GetRequiredService<IApi>(),
+                services.GetRequiredService<IModelLoader>())
+            {
+                PageContext = new PageContext { HttpContext = context },
+                TempData = tempData
+            };
+        }
+
+        private static int StatusOf(IActionResult result)
+        {
+            switch (result)
+            {
+                case IStatusCodeActionResult withStatus when withStatus.StatusCode.HasValue:
+                    return withStatus.StatusCode.Value;
+                case RedirectResult _:
+                    return 302;
+                default:
+                    return 200;
+            }
+        }
+
+        // IsCommentHeld is read by reflection because the property does not exist until task bd-hcm; it becomes a direct read (model.IsCommentHeld) after that task.
+        private static bool ReadIsCommentHeld(SinglePostWithComments<AcceptancePost> model)
+        {
+            var property = model.GetType().GetProperty("IsCommentHeld");
+            return property != null && (bool)property.GetValue(model);
+        }
+
+        // Behaves like the framework's TempData: a value that was read is dropped when the request ends (Save), one never read survives.
+        private sealed class InMemoryTempData : Dictionary<string, object>, ITempDataDictionary
+        {
+            private readonly HashSet<string> _read = new HashSet<string>();
+
+            public void Keep() => _read.Clear();
+            public void Keep(string key) => _read.Remove(key);
+            public void Load() { }
+            public void Save()
+            {
+                foreach (var key in _read)
+                {
+                    Remove(key);
+                }
+                _read.Clear();
+            }
+            public object Peek(string key) => TryGetValue(key, out var v) ? v : null;
+            public new object this[string key]
+            {
+                get
+                {
+                    if (TryGetValue(key, out var v))
+                    {
+                        _read.Add(key);
+                        return v;
+                    }
+                    return null;
+                }
+                set
+                {
+                    base[key] = value;
+                    _read.Remove(key);
+                }
             }
         }
 

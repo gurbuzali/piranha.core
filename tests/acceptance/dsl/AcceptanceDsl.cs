@@ -720,6 +720,44 @@ namespace Piranha.Acceptance.Dsl
         }
 
         /// <summary>
+        /// Seeds the spec's post (published on a fixed past date unless the spec says draft), applies the spec's CommentsApprove setting,
+        /// submits the comment through the real post page model (<c>OnPostSaveComment</c>) and views the page twice (<c>OnGet</c>).
+        /// The setting is restored before the host is released.
+        /// </summary>
+        /// <param name="spec">The post and the CommentsApprove setting to start from.</param>
+        /// <param name="submission">The comment to submit (author, email and body fields).</param>
+        /// <returns>The submit status, the stored comment count and the held notice flag on the first and the second view.</returns>
+        // AC-010
+        // AC-015
+        public PageCommentOutcome SubmitCommentOnPostPage(PostCommentsSpec spec, CommentSubmission submission)
+        {
+            using (var host = HttpDriver.InProcess())
+            {
+                try
+                {
+                    var seeded = SeedCommentsPost(host, spec);
+                    host.Exec(HttpDriver.SetCommentsApproveAction, new Dictionary<string, object> { ["approve"] = spec.ApproveSetting });
+                    var page = (PageCommentResult)host.Exec(
+                        HttpDriver.SubmitPageCommentAction,
+                        new Dictionary<string, object>
+                        {
+                            ["postId"] = seeded.PostId,
+                            ["author"] = submission.FieldText("author"),
+                            ["email"] = submission.FieldText("email"),
+                            ["body"] = submission.FieldText("body"),
+                            ["remoteIpAddress"] = submission.RemoteIpAddress,
+                            ["userAgent"] = submission.UserAgent
+                        }).Observation["page"];
+                    return new PageCommentOutcome(page.Status, page.StoredCount, page.HeldOnFirstView, page.HeldOnSecondView);
+                }
+                finally
+                {
+                    host.Exec(HttpDriver.SetCommentsApproveAction, new Dictionary<string, object> { ["approve"] = true });
+                }
+            }
+        }
+
+        /// <summary>
         /// Seeds the spec's post and has the manager save a comment on it through <c>IPostService.SaveCommentAsync</c>
         /// (no endpoint, no approval rule, no openness rule), then reads the stored comments back.
         /// </summary>
@@ -1644,6 +1682,11 @@ namespace Piranha.Acceptance.Dsl
         /// <summary>Gets the User-Agent header, or null for the client default.</summary>
         public string UserAgent { get; private set; }
 
+        /// <summary>Gets the text of a field of the submission, or null when it has none.</summary>
+        /// <param name="name">The field name.</param>
+        /// <returns>The text.</returns>
+        public string FieldText(string name) => _fields.LastOrDefault(f => f.Key == name).Value?.ToString();
+
         /// <summary>The longest author, email and url the comment model allows.</summary>
         public const int MaxAuthorLength = 128;
 
@@ -1777,6 +1820,31 @@ namespace Piranha.Acceptance.Dsl
 
         /// <summary>Gets the user id.</summary>
         public string UserId { get; }
+    }
+
+    /// <summary>What the post page did for a comment submit and the page views after it.</summary>
+    public sealed class PageCommentOutcome
+    {
+        /// <summary>Creates an outcome.</summary>
+        public PageCommentOutcome(int status, int storedCount, bool heldNoticeOnFirstView, bool heldNoticeOnSecondView)
+        {
+            Status = status;
+            StoredCount = storedCount;
+            HeldNoticeOnFirstView = heldNoticeOnFirstView;
+            HeldNoticeOnSecondView = heldNoticeOnSecondView;
+        }
+
+        /// <summary>Gets the status the handler answered: 302 for the redirect, 403 for a refusal.</summary>
+        public int Status { get; }
+
+        /// <summary>Gets how many comments are stored for the post, approved or not.</summary>
+        public int StoredCount { get; }
+
+        /// <summary>Gets whether the page shows the held notice on the first view after the redirect.</summary>
+        public bool HeldNoticeOnFirstView { get; }
+
+        /// <summary>Gets whether the page shows the held notice on the next view.</summary>
+        public bool HeldNoticeOnSecondView { get; }
     }
 
     /// <summary>What a comment submit answered and left behind.</summary>
