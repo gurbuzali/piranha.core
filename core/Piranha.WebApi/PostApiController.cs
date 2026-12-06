@@ -20,6 +20,7 @@ public class PostApiController : Controller
 {
     private const int DefaultPageSize = 10;
     private const int MinimumPageSize = 1;
+    private const int MaximumCommentsPageSize = 100;
     private const int DefaultRelatedTake = 3;
 
     private readonly IApi _api;
@@ -193,6 +194,59 @@ public class PostApiController : Controller
         var hidden = await GetHiddenPermissionsAsync();
 
         return Json(await _api.Posts.SearchPublishedAsync<PostInfo>(archiveId, q, index, pageSize, hidden));
+    }
+
+    /// <summary>
+    /// Gets one page of the approved comments of the published post with
+    /// the specified id, newest first, together with the total number of
+    /// approved comments. A post with comments disabled lists none.
+    /// </summary>
+    /// <param name="postId">The post id</param>
+    /// <param name="index">The zero-based page, 0 if omitted</param>
+    /// <param name="pageSize">The page size from 1 to 100, the configured comments page size if omitted</param>
+    /// <returns>The total and the comments on the page</returns>
+    [HttpGet]
+    [Route("comments/{postId:Guid}")]
+    public virtual async Task<IActionResult> GetComments(Guid postId, int index = 0, int? pageSize = null)
+    {
+        if (!Module.AllowAnonymousAccess)
+        {
+            if (!(await _auth.AuthorizeAsync(User, Permissions.Posts)).Succeeded)
+            {
+                return Unauthorized();
+            }
+        }
+
+        if (index < 0 || (pageSize.HasValue && (pageSize.Value < MinimumPageSize || pageSize.Value > MaximumCommentsPageSize)))
+        {
+            return BadRequest();
+        }
+
+        var post = await _api.Posts.GetByIdAsync<PostInfo>(postId);
+        if (post == null || !post.IsPublished || (await GetHiddenPermissionsAsync()).Intersect(post.Permissions).Any())
+        {
+            return NotFound();
+        }
+
+        if (!post.EnableComments)
+        {
+            return Json(new PostCommentList());
+        }
+
+        var page = await _api.Posts.GetApprovedCommentsPageAsync(postId, index, pageSize);
+
+        return Json(new PostCommentList
+        {
+            Total = page.Total,
+            Comments = page.Comments.Select(c => new PostCommentInfo
+            {
+                Id = c.Id,
+                Author = c.Author,
+                Url = c.Url,
+                Body = c.Body,
+                Created = c.Created
+            }).ToList()
+        });
     }
 
     /// <summary>
