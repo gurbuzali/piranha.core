@@ -25,8 +25,11 @@ namespace Piranha.Acceptance.Drivers
         /// <summary>Action seeding an archive page in the in-process host (parameters: title, optional slug; observes archiveId, archiveSlug, archivePermalink).</summary>
         public const string CreateArchiveAction = "CreateArchive";
 
-        /// <summary>Action seeding a post in the in-process host (parameters: archiveId, title; optional published (null = draft, WebApiTestHost.FarFuture = future-dated), blockText, excerpt, category, slug, tags; observes postId).</summary>
+        /// <summary>Action seeding a post in the in-process host (parameters: archiveId, title; optional published (null = draft, WebApiTestHost.FarFuture = future-dated), blockText, excerpt, category, slug, tags, permission; observes postId).</summary>
         public const string CreatePostAction = "CreatePost";
+
+        /// <summary>Action seeding a published page that is not an archive in the in-process host (parameters: title; optional slug; observes pageId).</summary>
+        public const string CreatePageAction = "CreatePage";
 
         private readonly string _baseUrl;
         private readonly HttpClient _client;
@@ -92,7 +95,7 @@ namespace Piranha.Acceptance.Drivers
         }
 
         /// <summary>Runs a named seeding operation against the in-process host; the running site has none.</summary>
-        /// <param name="action">The operation: CreateArchive or CreatePost.</param>
+        /// <param name="action">The operation: CreateArchive, CreatePost or CreatePage.</param>
         /// <param name="parameters">The arguments.</param>
         /// <returns>The observation, or a failed result for an unknown operation.</returns>
         public Result Exec(string action, IReadOnlyDictionary<string, object> parameters)
@@ -121,8 +124,14 @@ namespace Piranha.Acceptance.Drivers
                     Optional<string>(parameters, "excerpt"),
                     Optional<string>(parameters, "category"),
                     Optional<string>(parameters, "slug"),
-                    Optional<IEnumerable<string>>(parameters, "tags"));
+                    Optional<IEnumerable<string>>(parameters, "tags"),
+                    Optional<string>(parameters, "permission"));
                 return new Result(true, new Dictionary<string, object> { ["postId"] = id });
+            }
+            if (_host != null && action == CreatePageAction)
+            {
+                var id = _host.CreatePage((string)parameters["title"], Optional<string>(parameters, "slug"));
+                return new Result(true, new Dictionary<string, object> { ["pageId"] = id });
             }
             return new Result(false, new Dictionary<string, object> { ["error"] = "HttpDriver has no action " + action });
         }

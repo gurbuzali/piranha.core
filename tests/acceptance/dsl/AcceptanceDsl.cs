@@ -261,6 +261,149 @@ namespace Piranha.Acceptance.Dsl
             }
         }
 
+        /// <summary>
+        /// Seeds the posts of the spec in archives, then searches the first archive for a text through the search endpoint.
+        /// </summary>
+        /// <param name="archive">The posts to seed; archive 1 is the one searched.</param>
+        /// <param name="text">The search text, or null to leave <c>q</c> out.</param>
+        /// <param name="index">The zero-based page, or null to leave it out.</param>
+        /// <param name="pageSize">The page length, or null to leave it out.</param>
+        /// <returns>The status, the total, the titles of the page in the order returned, and whether any post carries blocks.</returns>
+        // AC-001
+        // AC-002
+        // AC-003
+        // AC-004
+        // AC-005
+        // AC-007
+        // AC-008
+        // AC-018
+        public PostSearchOutcome SearchArchivePosts(PostSearchSpec archive, string text, int? index = null, int? pageSize = null)
+        {
+            using (var host = HttpDriver.InProcess())
+            {
+                var archiveIds = SeedSearchPosts(host, archive);
+                var query = new List<string>();
+                if (text != null)
+                {
+                    query.Add("q=" + Uri.EscapeDataString(text));
+                }
+                if (index.HasValue)
+                {
+                    query.Add("index=" + index.Value);
+                }
+                if (pageSize.HasValue)
+                {
+                    query.Add("pageSize=" + pageSize.Value);
+                }
+                var path = "/api/post/search/" + archiveIds[SearchedArchive] + (query.Count > 0 ? "?" + string.Join("&", query) : string.Empty);
+                return ParseSearch(host.Fetch(path));
+            }
+        }
+
+        /// <summary>
+        /// Seeds an archive and a plain page, then asks the search endpoint for a raw path and query.
+        /// </summary>
+        /// <param name="archive">The posts to seed.</param>
+        /// <param name="rawPathAndQuery">The path and query after /api/post/search/; <c>{archiveId}</c> stands for the seeded archive, <c>{pageId}</c> for a seeded page that is not an archive, <c>{unknownId}</c> for an id no page has.</param>
+        /// <returns>The HTTP status code.</returns>
+        // AC-009
+        public int SearchStatusForRequest(PostSearchSpec archive, string rawPathAndQuery)
+        {
+            using (var host = HttpDriver.InProcess())
+            {
+                var archiveIds = SeedSearchPosts(host, archive);
+                var page = host.Exec(
+                    HttpDriver.CreatePageAction,
+                    new Dictionary<string, object> { ["title"] = "Plain page " + Guid.NewGuid().ToString("N") });
+                var path = "/api/post/search/" + rawPathAndQuery
+                    .Replace("{archiveId}", archiveIds[SearchedArchive].ToString())
+                    .Replace("{pageId}", page.Observation["pageId"].ToString())
+                    .Replace("{unknownId}", Guid.NewGuid().ToString());
+                return (int)host.Fetch(path).Observation[HttpDriver.StatusKey];
+            }
+        }
+
+        /// <summary>
+        /// The status the search endpoint and the post list endpoint answer the same caller for the same archive, under the given access configuration.
+        /// </summary>
+        /// <param name="anonymousAllowed">Whether the Web API allows anonymous access.</param>
+        /// <param name="callerHasPermission">Whether the caller holds the post API permission.</param>
+        /// <returns>The search status, the number of posts the search found, and the list status.</returns>
+        // AC-010
+        public (int Search, int Found, int List) SearchStatusForCaller(bool anonymousAllowed, bool callerHasPermission)
+        {
+            using (var host = HttpDriver.InProcess(anonymousAllowed, callerHasPermission))
+            {
+                var spec = new PostSearchSpec(
+                    RelatedPostSeed.Published("Rust one", new DateTime(2001, 1, 1), "Category X"),
+                    RelatedPostSeed.Published("Rust two", new DateTime(2002, 1, 1), "Category X"));
+                var archiveIds = SeedSearchPosts(host, spec);
+                var archiveId = archiveIds[SearchedArchive];
+                var search = ParseSearch(host.Fetch("/api/post/search/" + archiveId + "?q=rust"));
+                var list = (int)host.Fetch("/api/post/list/" + archiveId).Observation[HttpDriver.StatusKey];
+                return (search.Status, search.Titles.Count, list);
+            }
+        }
+
+        private const int SearchedArchive = 1;
+
+        private static IReadOnlyDictionary<int, Guid> SeedSearchPosts(HttpDriver host, PostSearchSpec spec)
+        {
+            var archiveIds = new Dictionary<int, Guid>();
+            Guid ArchiveOf(int number)
+            {
+                if (!archiveIds.TryGetValue(number, out var id))
+                {
+                    var created = host.Exec(
+                        HttpDriver.CreateArchiveAction,
+                        new Dictionary<string, object> { ["title"] = "Search archive " + number + " " + Guid.NewGuid().ToString("N") });
+                    id = (Guid)created.Observation["archiveId"];
+                    archiveIds[number] = id;
+                }
+                return id;
+            }
+
+            ArchiveOf(SearchedArchive);
+            foreach (var post in spec.Posts)
+            {
+                host.Exec(
+                    HttpDriver.CreatePostAction,
+                    new Dictionary<string, object>
+                    {
+                        ["archiveId"] = ArchiveOf(post.Archive),
+                        ["title"] = post.Title,
+                        ["published"] = post.PublishedAt,
+                        ["blockText"] = spec.WithBlocks ? "Some text in a content block" : null,
+                        ["excerpt"] = post.Excerpt,
+                        ["category"] = post.Category,
+                        ["tags"] = post.Tags.Count == 0 ? null : post.Tags.ToArray(),
+                        ["permission"] = post.Permission
+                    });
+            }
+            return archiveIds;
+        }
+
+        private static PostSearchOutcome ParseSearch(Result result)
+        {
+            var status = (int)result.Observation[HttpDriver.StatusKey];
+            var body = result.Observation.TryGetValue(HttpDriver.BodyKey, out var b) ? (string)b : string.Empty;
+            if (status != 200)
+            {
+                return new PostSearchOutcome(status, 0, new string[0], false);
+            }
+            using (var doc = JsonDocument.Parse(body))
+            {
+                var fields = doc.RootElement.EnumerateObject().ToDictionary(p => p.Name.ToLowerInvariant(), p => p.Value);
+                var posts = fields["posts"].EnumerateArray().ToList();
+                var titles = posts
+                    .Select(e => e.EnumerateObject().First(p => p.Name.ToLowerInvariant() == "title").Value.GetString())
+                    .ToList();
+                var anyBlocks = posts.Any(e => e.EnumerateObject().Any(p =>
+                    p.Name.ToLowerInvariant() == "blocks" && p.Value.ValueKind == JsonValueKind.Array && p.Value.GetArrayLength() > 0));
+                return new PostSearchOutcome(status, fields["total"].GetInt32(), titles, anyBlocks);
+            }
+        }
+
         private static RelatedPostsOutcome RelatedPosts(RelatedPostsSpec spec, int? take)
         {
             using (var host = HttpDriver.InProcess())
@@ -696,14 +839,29 @@ namespace Piranha.Acceptance.Dsl
     /// <summary>One post seeded for a related posts scenario.</summary>
     public sealed class RelatedPostSeed
     {
-        private RelatedPostSeed(string title, DateTime? publishedAt, string category, IEnumerable<string> tags, int archive)
+        private RelatedPostSeed(
+            string title,
+            DateTime? publishedAt,
+            string category,
+            IEnumerable<string> tags,
+            int archive,
+            string excerpt = null,
+            string permission = null)
         {
             Title = title;
             PublishedAt = publishedAt;
             Category = category;
             Tags = tags.ToList();
             Archive = archive;
+            Excerpt = excerpt;
+            Permission = permission;
         }
+
+        /// <summary>Gets the excerpt, or null for none.</summary>
+        public string Excerpt { get; }
+
+        /// <summary>Gets the public permission the post requires, or null for none.</summary>
+        public string Permission { get; }
 
         /// <summary>Gets the title.</summary>
         public string Title { get; }
@@ -748,7 +906,68 @@ namespace Piranha.Acceptance.Dsl
         /// <summary>The same post, living in another archive.</summary>
         /// <param name="archive">The archive number.</param>
         /// <returns>The moved seed.</returns>
-        public RelatedPostSeed InArchive(int archive) => new RelatedPostSeed(Title, PublishedAt, Category, Tags, archive);
+        public RelatedPostSeed InArchive(int archive) => new RelatedPostSeed(Title, PublishedAt, Category, Tags, archive, Excerpt, Permission);
+
+        /// <summary>The same post carrying an excerpt.</summary>
+        /// <param name="excerpt">The excerpt.</param>
+        /// <returns>The seed with the excerpt.</returns>
+        public RelatedPostSeed WithExcerpt(string excerpt) => new RelatedPostSeed(Title, PublishedAt, Category, Tags, Archive, excerpt, Permission);
+
+        /// <summary>The same post requiring a public permission the caller does not hold.</summary>
+        /// <param name="permission">The permission name.</param>
+        /// <returns>The seed with the permission.</returns>
+        public RelatedPostSeed WithPermission(string permission) => new RelatedPostSeed(Title, PublishedAt, Category, Tags, Archive, Excerpt, permission);
+    }
+
+    /// <summary>The posts a search scenario starts from; the posts of archive 1 are the ones searched.</summary>
+    public sealed class PostSearchSpec
+    {
+        /// <summary>Creates a spec.</summary>
+        /// <param name="posts">The posts to seed.</param>
+        public PostSearchSpec(params RelatedPostSeed[] posts)
+        {
+            Posts = posts;
+        }
+
+        /// <summary>Gets the seeded posts.</summary>
+        public IReadOnlyList<RelatedPostSeed> Posts { get; }
+
+        /// <summary>Gets whether every post carries a content block.</summary>
+        public bool WithBlocks { get; private set; }
+
+        /// <summary>The same spec with a content block on every post.</summary>
+        /// <returns>The spec.</returns>
+        public PostSearchSpec WithContentBlocks() =>
+            new PostSearchSpec(Posts.ToArray()) { WithBlocks = true };
+    }
+
+    /// <summary>What the search endpoint answered.</summary>
+    public sealed class PostSearchOutcome
+    {
+        /// <summary>Creates an outcome.</summary>
+        /// <param name="status">The HTTP status.</param>
+        /// <param name="total">The total number of matches.</param>
+        /// <param name="titles">The titles of the posts on the page, in the order returned.</param>
+        /// <param name="anyBlocks">Whether any returned post carries content blocks.</param>
+        public PostSearchOutcome(int status, int total, IReadOnlyList<string> titles, bool anyBlocks)
+        {
+            Status = status;
+            Total = total;
+            Titles = titles;
+            AnyBlocks = anyBlocks;
+        }
+
+        /// <summary>Gets the HTTP status.</summary>
+        public int Status { get; }
+
+        /// <summary>Gets the total number of matches.</summary>
+        public int Total { get; }
+
+        /// <summary>Gets the titles of the posts on the page.</summary>
+        public IReadOnlyList<string> Titles { get; }
+
+        /// <summary>Gets whether any returned post carries content blocks.</summary>
+        public bool AnyBlocks { get; }
     }
 
     /// <summary>The posts a related posts scenario starts from: the subject and the other posts.</summary>

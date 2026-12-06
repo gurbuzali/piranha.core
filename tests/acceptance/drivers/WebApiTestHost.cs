@@ -35,6 +35,14 @@ namespace Piranha.Acceptance.Drivers
     }
 
     /// <summary>
+    /// A page type that is not an archive, used to seed plain pages through the host.
+    /// </summary>
+    [PageType(Title = "Acceptance plain page")]
+    public class AcceptancePlainPage : Page<AcceptancePlainPage>
+    {
+    }
+
+    /// <summary>
     /// A post type used to seed posts through the host.
     /// </summary>
     [PostType(Title = "Acceptance post")]
@@ -200,6 +208,29 @@ namespace Piranha.Acceptance.Drivers
         }
 
         /// <summary>
+        /// Creates a published page that is not an archive.
+        /// </summary>
+        /// <param name="title">The page title.</param>
+        /// <param name="slug">The page slug; the database is shared by every host of the process, so use a unique slug.</param>
+        /// <returns>The page id.</returns>
+        public Guid CreatePage(string title, string slug = null)
+        {
+            using (var scope = _server.Services.CreateScope())
+            {
+                var api = scope.ServiceProvider.GetRequiredService<IApi>();
+                var site = api.Sites.GetDefaultAsync().GetAwaiter().GetResult();
+                var page = AcceptancePlainPage.CreateAsync(api).GetAwaiter().GetResult();
+                page.Id = Guid.NewGuid();
+                page.SiteId = site.Id;
+                page.Title = title;
+                page.Slug = slug;
+                page.Published = FarPast;
+                api.Pages.SaveAsync(page).GetAwaiter().GetResult();
+                return page.Id;
+            }
+        }
+
+        /// <summary>
         /// Gets the saved slug of an archive.
         /// </summary>
         /// <param name="archiveId">The archive id.</param>
@@ -238,6 +269,7 @@ namespace Piranha.Acceptance.Drivers
         /// <param name="category">The category title; null uses "Acceptance".</param>
         /// <param name="slug">The post slug; null lets Piranha derive it from the title.</param>
         /// <param name="tags">The tag titles of the post, or null for none.</param>
+        /// <param name="permission">A public permission the post requires, or null for none.</param>
         /// <returns>The post id.</returns>
         public Guid CreatePost(
             Guid archiveId,
@@ -247,7 +279,8 @@ namespace Piranha.Acceptance.Drivers
             string excerpt = null,
             string category = null,
             string slug = null,
-            System.Collections.Generic.IEnumerable<string> tags = null)
+            System.Collections.Generic.IEnumerable<string> tags = null,
+            string permission = null)
         {
             using (var scope = _server.Services.CreateScope())
             {
@@ -270,6 +303,10 @@ namespace Piranha.Acceptance.Drivers
                 if (blockText != null)
                 {
                     post.Blocks.Add(new TextBlock { Body = blockText });
+                }
+                if (permission != null)
+                {
+                    post.Permissions.Add(permission);
                 }
                 api.Posts.SaveAsync(post).GetAwaiter().GetResult();
                 return post.Id;
@@ -299,6 +336,7 @@ namespace Piranha.Acceptance.Drivers
                     App.Permissions["Acceptance"].Add(new PermissionItem { Name = MembersPermission, Title = "Acceptance members" });
                     new ContentTypeBuilder(api)
                         .AddType(typeof(AcceptanceArchive))
+                        .AddType(typeof(AcceptancePlainPage))
                         .AddType(typeof(AcceptancePost))
                         .Build();
                     if (api.Sites.GetDefaultAsync().GetAwaiter().GetResult() == null)
