@@ -20,7 +20,7 @@ namespace Piranha.Acceptance.Features
         // aura-scenario: Scenario: A submit answers 201 when approved and 202 when held
         // aura-scenario: f24651ac-886c-40b8-92be-7ae5efccd854
         [Fact]
-        public void Submit_CommentsApproveOff_AnswersCreatedWithTheSavedComment()
+        public void Submit_NewCommentsApprovedAtOnce_AnswersCreatedWithTheSavedComment()
         {
             var outcome = _dsl.SubmitPostComment(SubmitSpec.OpenPost(), CommentSubmission.Valid());
 
@@ -37,7 +37,7 @@ namespace Piranha.Acceptance.Features
         // AC-007
         // aura-scenario: 2fef5206-afed-4cfe-9cc2-4f56ff668531
         [Fact]
-        public void Submit_CommentsApproveOn_AnswersAcceptedWithNoBodyAndStoresTheCommentHeld()
+        public void Submit_NewCommentsHeldForApproval_AnswersAcceptedWithNoBodyAndStoresTheCommentHeld()
         {
             var outcome = _dsl.SubmitPostComment(SubmitSpec.OpenPost().HoldingNewComments(), CommentSubmission.Valid());
 

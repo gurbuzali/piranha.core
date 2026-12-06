@@ -46,6 +46,9 @@ namespace Piranha.Acceptance.Drivers
         /// <summary>Action reading what the validation hook saw (observes seen, ipAddress, userAgent).</summary>
         public const string GetValidatedCommentAction = "GetValidatedComment";
 
+        /// <summary>Action posting the comment form of the post page through the real page model (parameters: postId, author, email, url, body; observes result, a WebApiTestHost.PageSubmitResult).</summary>
+        public const string SubmitCommentOnPostPageAction = "SubmitCommentOnPostPage";
+
         /// <summary>Action saving a comment as the manager does (parameter: postId, author; observes error, null when saved).</summary>
         public const string ManagerSaveCommentAction = "ManagerSaveComment";
 
@@ -225,6 +228,18 @@ namespace Piranha.Acceptance.Drivers
                     ["seen"] = seen.Seen,
                     ["ipAddress"] = seen.IpAddress,
                     ["userAgent"] = seen.UserAgent
+                });
+            }
+            if (_host != null && action == SubmitCommentOnPostPageAction)
+            {
+                return new Result(true, new Dictionary<string, object>
+                {
+                    ["result"] = _host.SubmitCommentOnPostPage(
+                        (Guid)parameters["postId"],
+                        (string)parameters["author"],
+                        (string)parameters["email"],
+                        (string)parameters["url"],
+                        (string)parameters["body"])
                 });
             }
             if (_host != null && action == ManagerSaveCommentAction)

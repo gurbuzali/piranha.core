@@ -618,7 +618,7 @@ namespace Piranha.Acceptance.Dsl
             {
                 var previousApprove = (bool)host.Exec(
                     HttpDriver.SetCommentsApproveAction,
-                    new Dictionary<string, object> { ["approve"] = spec.HoldForApproval }).Observation["previousApprove"];
+                    new Dictionary<string, object> { ["approve"] = !spec.HoldForApproval }).Observation["previousApprove"];
                 try
                 {
                     var postId = SeedSubmitTarget(host, spec);
@@ -682,6 +682,42 @@ namespace Piranha.Acceptance.Dsl
                     HttpDriver.GetStoredCommentsAction,
                     new Dictionary<string, object> { ["postId"] = postId }).Observation["comments"];
                 return new ManagerSaveOutcome(error, stored);
+            }
+        }
+
+        /// <summary>
+        /// Seeds a post as the spec says, then posts the comment form of the post page to it through the real page model and
+        /// shows the page again the way the redirect and a refresh would.
+        /// </summary>
+        /// <param name="spec">The post and the settings to submit under.</param>
+        /// <param name="submission">The form fields to post.</param>
+        /// <returns>What the handler answered, what was stored and what the pages showed.</returns>
+        // AC-010 AC-015
+        public WebApiTestHost.PageSubmitResult SubmitCommentOnPostPage(SubmitSpec spec, CommentSubmission submission)
+        {
+            using (var host = HttpDriver.InProcess())
+            {
+                var previousApprove = (bool)host.Exec(
+                    HttpDriver.SetCommentsApproveAction,
+                    new Dictionary<string, object> { ["approve"] = !spec.HoldForApproval }).Observation["previousApprove"];
+                try
+                {
+                    var postId = SeedSubmitTarget(host, spec);
+                    return (WebApiTestHost.PageSubmitResult)host.Exec(
+                        HttpDriver.SubmitCommentOnPostPageAction,
+                        new Dictionary<string, object>
+                        {
+                            ["postId"] = postId,
+                            ["author"] = submission.Get("author"),
+                            ["email"] = submission.Get("email"),
+                            ["url"] = submission.Get("url"),
+                            ["body"] = submission.Get("body")
+                        }).Observation["result"];
+                }
+                finally
+                {
+                    host.Exec(HttpDriver.SetCommentsApproveAction, new Dictionary<string, object> { ["approve"] = previousApprove });
+                }
             }
         }
 
@@ -2213,7 +2249,7 @@ namespace Piranha.Acceptance.Dsl
         /// <summary>Gets the days after publishing that comments close, or null for never.</summary>
         public int? CloseCommentsAfterDays { get; private set; }
 
-        /// <summary>Gets whether the CommentsApprove setting holds new comments for approval.</summary>
+        /// <summary>Gets whether new comments are held for approval (the CommentsApprove setting, "approve by default", is off).</summary>
         public bool HoldForApproval { get; private set; }
 
         /// <summary>Gets how many approved comments the post already has.</summary>
@@ -2222,11 +2258,11 @@ namespace Piranha.Acceptance.Dsl
         /// <summary>Gets the validation hook registered for the submit.</summary>
         public ValidationHook Hook { get; private set; }
 
-        /// <summary>A published post with comments open and the CommentsApprove setting off.</summary>
+        /// <summary>A published post with comments open and the CommentsApprove setting on (new comments are approved at once).</summary>
         /// <returns>The spec.</returns>
         public static SubmitSpec OpenPost() => new SubmitSpec();
 
-        /// <summary>Holds new comments for approval (CommentsApprove on).</summary>
+        /// <summary>Holds new comments for approval (CommentsApprove off).</summary>
         /// <returns>The spec.</returns>
         public SubmitSpec HoldingNewComments() => Copy(s => s.HoldForApproval = true);
 
@@ -2310,6 +2346,11 @@ namespace Piranha.Acceptance.Dsl
         /// <param name="userAgent">The header value.</param>
         /// <returns>The submission.</returns>
         public CommentSubmission SentFrom(string userAgent) => new CommentSubmission(_fields, userAgent);
+
+        /// <summary>Gets the text of a field.</summary>
+        /// <param name="field">The JSON field name.</param>
+        /// <returns>The value, or null when the submission has none.</returns>
+        public string Get(string field) => _fields.TryGetValue(field, out var value) ? value as string : null;
 
         /// <summary>Serializes the request body.</summary>
         /// <returns>The JSON.</returns>

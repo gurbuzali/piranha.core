@@ -11,7 +11,11 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Infrastructure;
+using Microsoft.AspNetCore.Mvc.ViewFeatures;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
@@ -19,6 +23,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Piranha.AspNetCore;
+using Piranha.AspNetCore.Models;
 using Piranha.AspNetCore.Services;
 using Piranha.AttributeBuilder;
 using Piranha.AspNetCore.Http;
@@ -519,6 +524,120 @@ namespace Piranha.Acceptance.Drivers
                     return ex.GetType().Name + ": " + ex.Message;
                 }
             }
+        }
+
+        /// <summary>What a visitor's comment form post on the post page did, as the page would show it.</summary>
+        public sealed class PageSubmitResult
+        {
+            /// <summary>Gets or sets the status of the handler's answer (a redirect is 302); -1 when the handler threw.</summary>
+            public int Status { get; set; }
+
+            /// <summary>Gets or sets the type of the exception the handler threw, or null.</summary>
+            public string Error { get; set; }
+
+            /// <summary>Gets or sets the number of comments stored on the post afterwards, approved or not.</summary>
+            public int StoredComments { get; set; }
+
+            /// <summary>Gets or sets whether the page model exposes the held-comment flag (IsCommentHeld).</summary>
+            public bool FlagExposed { get; set; }
+
+            /// <summary>Gets or sets the flag on the page shown right after the redirect.</summary>
+            public bool HeldAfterRedirect { get; set; }
+
+            /// <summary>Gets or sets the flag on the page shown once more (a refresh).</summary>
+            public bool HeldAfterRefresh { get; set; }
+
+            /// <summary>Gets or sets the number of comments the page after the redirect lists.</summary>
+            public int CommentsShown { get; set; }
+        }
+
+        private sealed class InMemoryTempDataProvider : ITempDataProvider
+        {
+            private IDictionary<string, object> _saved = new Dictionary<string, object>();
+
+            public IDictionary<string, object> LoadTempData(HttpContext context)
+            {
+                var loaded = _saved;
+                _saved = new Dictionary<string, object>();
+                return loaded;
+            }
+
+            public void SaveTempData(HttpContext context, IDictionary<string, object> values)
+            {
+                _saved = new Dictionary<string, object>(values);
+            }
+        }
+
+        /// <summary>
+        /// Posts the comment form of the post page: runs the real SinglePostWithComments page model over the host's services
+        /// (OnPostSaveComment), then shows the page twice the way a redirect and a refresh would (OnGet), with TempData kept
+        /// between the requests. Only the HTTP context and the TempData store are stand-ins.
+        /// </summary>
+        /// <param name="postId">The post id.</param>
+        /// <param name="author">The comment author.</param>
+        /// <param name="email">The comment email address.</param>
+        /// <param name="url">The comment website.</param>
+        /// <param name="body">The comment text.</param>
+        /// <returns>What the handler answered and what the pages showed.</returns>
+        public PageSubmitResult SubmitCommentOnPostPage(Guid postId, string author, string email, string url, string body)
+        {
+            var tempData = new InMemoryTempDataProvider();
+            var result = new PageSubmitResult();
+            var flag = typeof(SinglePostWithComments<AcceptancePost>).GetProperty("IsCommentHeld");
+            result.FlagExposed = flag != null;
+
+            using (var scope = _server.Services.CreateScope())
+            {
+                var api = scope.ServiceProvider.GetRequiredService<IApi>();
+                var loader = new ModelLoader(api, scope.ServiceProvider.GetRequiredService<IAuthorizationService>(), new ApplicationService(api));
+
+                SinglePostWithComments<AcceptancePost> NewPage(bool submitted)
+                {
+                    var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+                    http.Connection.RemoteIpAddress = IPAddress.Parse(KnownRemoteAddress);
+                    http.Request.Headers["User-Agent"] = "AcceptancePage/1.0";
+                    var page = new SinglePostWithComments<AcceptancePost>(api, loader)
+                    {
+                        PageContext = new Microsoft.AspNetCore.Mvc.RazorPages.PageContext { HttpContext = http },
+                        TempData = new TempDataDictionary(http, tempData)
+                    };
+                    if (submitted)
+                    {
+                        page.CommentAuthor = author;
+                        page.CommentEmail = email;
+                        page.CommentUrl = url;
+                        page.CommentBody = body;
+                    }
+                    return page;
+                }
+
+                try
+                {
+                    var submit = NewPage(true);
+                    var answer = submit.OnPostSaveComment(postId).GetAwaiter().GetResult();
+                    submit.TempData.Save();
+                    result.Status = answer is RedirectResult ? 302 : answer is IStatusCodeActionResult sc ? sc.StatusCode ?? 200 : 200;
+                }
+                catch (Exception ex)
+                {
+                    result.Status = -1;
+                    result.Error = ex.GetType().Name;
+                }
+
+                result.StoredComments = CountComments(postId);
+
+                var shown = NewPage(false);
+                shown.OnGet(postId).GetAwaiter().GetResult();
+                shown.TempData.Save();
+                result.CommentsShown = shown.Comments.Count();
+                result.HeldAfterRedirect = flag != null && (bool)flag.GetValue(shown);
+
+                var refreshed = NewPage(false);
+                refreshed.OnGet(postId).GetAwaiter().GetResult();
+                refreshed.TempData.Save();
+                result.HeldAfterRefresh = flag != null && (bool)flag.GetValue(refreshed);
+            }
+            return result;
         }
 
         /// <summary>Stops the host and lets the next one start.</summary>
