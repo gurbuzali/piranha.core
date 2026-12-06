@@ -8,7 +8,9 @@
  *
  */
 
+using System.ComponentModel.DataAnnotations;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Piranha.Models;
 
@@ -223,7 +225,7 @@ public class PostApiController : Controller
         }
 
         var post = await _api.Posts.GetByIdAsync<PostInfo>(postId);
-        if (post == null || !post.IsPublished || (await GetHiddenPermissionsAsync()).Intersect(post.Permissions).Any())
+        if (await IsHiddenFromCallerAsync(post))
         {
             return NotFound();
         }
@@ -238,15 +240,107 @@ public class PostApiController : Controller
         return Json(new PostCommentList
         {
             Total = page.Total,
-            Comments = page.Comments.Select(c => new PostCommentInfo
-            {
-                Id = c.Id,
-                Author = c.Author,
-                Url = c.Url,
-                Body = c.Body,
-                Created = c.Created
-            }).ToList()
+            Comments = page.Comments.Select(ToCommentInfo).ToList()
         });
+    }
+
+    /// <summary>
+    /// Submits a comment from a visitor to the published post with the
+    /// specified id. The comment is approved or held for approval
+    /// according to the comment settings and is subject to the comment
+    /// validation hooks.
+    /// </summary>
+    /// <param name="postId">The post id</param>
+    /// <param name="request">The author, email address, website and text of the comment</param>
+    /// <returns>201 with the saved comment when it is approved, 202 with no body when it is held for approval</returns>
+    [HttpPost]
+    [Route("comments/{postId:Guid}")]
+    public virtual async Task<IActionResult> PostComment(Guid postId, [FromBody] PostCommentRequest request)
+    {
+        if (!Module.AllowAnonymousAccess)
+        {
+            if (!(await _auth.AuthorizeAsync(User, Permissions.Posts)).Succeeded)
+            {
+                return Unauthorized();
+            }
+        }
+
+        if (request == null)
+        {
+            return BadRequest();
+        }
+
+        var post = await _api.Posts.GetByIdAsync<PostInfo>(postId);
+        if (await IsHiddenFromCallerAsync(post))
+        {
+            return NotFound();
+        }
+
+        if (!PostCommentRule.AcceptsComments(post))
+        {
+            return StatusCode(StatusCodes.Status403Forbidden);
+        }
+
+        // Only these members come from the request: the id, created date, approval, user and post are decided by the service
+        var comment = new PostComment
+        {
+            Author = request.Author,
+            Email = request.Email,
+            Url = request.Url,
+            Body = request.Body,
+            IpAddress = Request.HttpContext.Connection.RemoteIpAddress?.ToString(),
+            UserAgent = Request.Headers.UserAgent.ToString()
+        };
+
+        try
+        {
+            await _api.Posts.SaveCommentAndVerifyAsync(postId, comment);
+        }
+        catch (ValidationException)
+        {
+            return BadRequest();
+        }
+        catch (CommentsNotAcceptedException)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden);
+        }
+
+        if (!comment.IsApproved)
+        {
+            return StatusCode(StatusCodes.Status202Accepted);
+        }
+        return StatusCode(StatusCodes.Status201Created, ToCommentInfo(comment));
+    }
+
+    /// <summary>
+    /// Checks if the post does not exist for the current caller: it is
+    /// missing, not published or restricted to a public permission the
+    /// caller does not hold.
+    /// </summary>
+    /// <param name="post">The post, or null if it was not found</param>
+    /// <returns>If the caller must be told the post was not found</returns>
+    private async Task<bool> IsHiddenFromCallerAsync(PostInfo post)
+    {
+        return post == null
+            || !post.IsPublished
+            || (await GetHiddenPermissionsAsync()).Intersect(post.Permissions).Any();
+    }
+
+    /// <summary>
+    /// Maps a comment to the members the API shows.
+    /// </summary>
+    /// <param name="comment">The comment</param>
+    /// <returns>The comment info</returns>
+    private static PostCommentInfo ToCommentInfo(Comment comment)
+    {
+        return new PostCommentInfo
+        {
+            Id = comment.Id,
+            Author = comment.Author,
+            Url = comment.Url,
+            Body = comment.Body,
+            Created = comment.Created
+        };
     }
 
     /// <summary>
