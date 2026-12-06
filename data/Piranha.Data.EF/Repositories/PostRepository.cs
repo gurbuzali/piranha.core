@@ -294,6 +294,57 @@ internal class PostRepository : IPostRepository
     }
 
     /// <summary>
+    /// Gets one page of the approved comments of the post, newest first. Comments
+    /// created at the same time are ordered by id, descending.
+    /// </summary>
+    /// <param name="postId">The unique post id</param>
+    /// <param name="index">The zero-based page to fetch</param>
+    /// <param name="pageSize">The page size</param>
+    /// <returns>The page with the total number of approved comments</returns>
+    public async Task<Models.PostCommentPage> GetApprovedCommentsPage(Guid postId, int index, int pageSize)
+    {
+        var query = _db.PostComments
+            .AsNoTracking()
+            .Where(c => c.PostId == postId && c.IsApproved);
+
+        var result = new Models.PostCommentPage
+        {
+            Total = await query.CountAsync().ConfigureAwait(false)
+        };
+
+        // A page whose offset does not fit an int lies beyond any possible last comment
+        var offset = (long)index * pageSize;
+        if (offset < 0 || offset > int.MaxValue || pageSize <= 0)
+        {
+            return result;
+        }
+
+        var items = await query
+            .OrderByDescending(c => c.Created)
+            .ThenByDescending(c => c.Id)
+            .Skip((int)offset)
+            .Take(pageSize)
+            .Select(c => new Models.PostComment
+            {
+                Id = c.Id,
+                ContentId = c.PostId,
+                UserId = c.UserId,
+                Author = c.Author,
+                Email = c.Email,
+                Url = c.Url,
+                IsApproved = c.IsApproved,
+                Body = c.Body,
+                Created = c.Created
+            }).ToListAsync().ConfigureAwait(false);
+
+        foreach (var item in items)
+        {
+            result.Comments.Add(item);
+        }
+        return result;
+    }
+
+    /// <summary>
     /// Gets the pending comments available for the post with the specified id.
     /// </summary>
     /// <param name="postId">The unique post id</param>

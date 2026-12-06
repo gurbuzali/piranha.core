@@ -56,6 +56,8 @@ public class CommentTests : BaseTestsAsync
     {
         using (var api = CreateApi())
         {
+            Piranha.App.Init(api);
+
             // Import content types
             new ContentTypeBuilder(api)
                 .AddType(typeof(BlogArchive))
@@ -407,5 +409,168 @@ public class CommentTests : BaseTestsAsync
             Assert.NotNull(comment);
             Assert.False(comment.IsApproved);
         }
+    }
+
+    [Theory]
+    [InlineData(-1, true, 0, true)]      // published, enabled, never closes
+    [InlineData(-1, false, 0, false)]    // published, disabled
+    [InlineData(-10, true, 5, false)]    // published, closed after 5 days
+    [InlineData(-2, true, 5, true)]      // published, still within 5 days
+    [InlineData(null, true, 0, false)]   // draft
+    [InlineData(1, true, 0, false)]      // future-dated
+    [InlineData(1, false, 0, false)]     // future-dated, disabled
+    public void PostCommentRuleDecidesByPublicationAndSettings(int? publishedDaysFromNow, bool enabled, int closeAfterDays, bool expected)
+    {
+        var post = new BlogPost
+        {
+            Published = publishedDaysFromNow.HasValue ? DateTime.Now.AddDays(publishedDaysFromNow.Value) : null,
+            EnableComments = enabled,
+            CloseCommentsAfterDays = closeAfterDays
+        };
+
+        Assert.Equal(expected, PostCommentRule.AcceptsComments(post));
+    }
+
+    [Fact]
+    public void PostCommentRuleRejectsNull()
+    {
+        Assert.False(PostCommentRule.AcceptsComments(null));
+    }
+
+    [Fact]
+    public void CommentsNotAcceptedExceptionKeepsPostId()
+    {
+        var id = Guid.NewGuid();
+        var ex = new CommentsNotAcceptedException(id);
+
+        Assert.IsAssignableFrom<InvalidOperationException>(ex);
+        Assert.Equal(id, ex.PostId);
+    }
+
+    private Piranha.Repositories.IPostRepository CreateRepo()
+    {
+        return new Piranha.Repositories.PostRepository(GetDb(),
+            new Piranha.Services.ContentServiceFactory(new Piranha.Services.ContentFactory(_services)));
+    }
+
+    private static Task AddComment(Piranha.Repositories.IPostRepository repo, Guid postId, Guid id,
+        DateTime created, bool approved = true)
+    {
+        return repo.SaveComment(postId, new PostComment
+        {
+            Id = id,
+            Author = "John Doe",
+            Email = "john@doe.com",
+            Body = "Comment " + id,
+            IsApproved = approved,
+            Created = created
+        });
+    }
+
+    [Fact]
+    public async Task ApprovedCommentsPageReturnsOnlyApprovedNewestFirst()
+    {
+        var repo = CreateRepo();
+        var now = DateTime.Now;
+        var oldest = Guid.NewGuid();
+        var middle = Guid.NewGuid();
+        var newest = Guid.NewGuid();
+
+        await AddComment(repo, BLOGPOST_ID, oldest, now.AddMinutes(-30));
+        await AddComment(repo, BLOGPOST_ID, newest, now.AddMinutes(-10));
+        await AddComment(repo, BLOGPOST_ID, middle, now.AddMinutes(-20));
+        await AddComment(repo, BLOGPOST_ID, Guid.NewGuid(), now.AddMinutes(-1), false);
+        await AddComment(repo, NEWSPOST_ID, Guid.NewGuid(), now.AddMinutes(-5));
+
+        var page = await repo.GetApprovedCommentsPage(BLOGPOST_ID, 0, 10);
+
+        Assert.Equal(3, page.Total);
+        Assert.Equal(new[] { newest, middle, oldest }, page.Comments.Select(c => c.Id).ToArray());
+        Assert.All(page.Comments, c => Assert.Equal(BLOGPOST_ID, c.ContentId));
+    }
+
+    [Fact]
+    public async Task ApprovedCommentsPageOrdersEqualCreatedByIdDescending()
+    {
+        var repo = CreateRepo();
+        var created = DateTime.Now.AddMinutes(-5);
+        var ids = Enumerable.Range(0, 4).Select(_ => Guid.NewGuid()).ToList();
+
+        foreach (var id in ids)
+        {
+            await AddComment(repo, BLOGPOST_ID, id, created);
+        }
+
+        var page = await repo.GetApprovedCommentsPage(BLOGPOST_ID, 0, 10);
+
+        // SQLite stores Guids as upper case text, so the database orders them as text
+        var expected = ids.OrderByDescending(i => i.ToString().ToUpperInvariant(), StringComparer.Ordinal).ToList();
+        Assert.Equal(expected, page.Comments.Select(c => c.Id).ToList());
+    }
+
+    [Fact]
+    public async Task ApprovedCommentsPagesAreContiguousWithFullTotal()
+    {
+        var repo = CreateRepo();
+        var now = DateTime.Now;
+        var ids = new List<Guid>();
+        for (var n = 0; n < 5; n++)
+        {
+            var id = Guid.NewGuid();
+            ids.Add(id);
+            await AddComment(repo, BLOGPOST_ID, id, now.AddMinutes(-n - 1));
+        }
+
+        var first = await repo.GetApprovedCommentsPage(BLOGPOST_ID, 0, 2);
+        var second = await repo.GetApprovedCommentsPage(BLOGPOST_ID, 1, 2);
+        var last = await repo.GetApprovedCommentsPage(BLOGPOST_ID, 2, 2);
+
+        Assert.Equal(5, first.Total);
+        Assert.Equal(5, second.Total);
+        Assert.Equal(5, last.Total);
+        Assert.Equal(ids.Take(2), first.Comments.Select(c => c.Id));
+        Assert.Equal(ids.Skip(2).Take(2), second.Comments.Select(c => c.Id));
+        Assert.Equal(ids.Skip(4), last.Comments.Select(c => c.Id));
+    }
+
+    [Fact]
+    public async Task ApprovedCommentsPagePastTheEndIsEmptyWithTotal()
+    {
+        var repo = CreateRepo();
+        await AddComment(repo, BLOGPOST_ID, Guid.NewGuid(), DateTime.Now.AddMinutes(-1));
+        await AddComment(repo, BLOGPOST_ID, Guid.NewGuid(), DateTime.Now.AddMinutes(-2));
+
+        var page = await repo.GetApprovedCommentsPage(BLOGPOST_ID, 5, 10);
+        var huge = await repo.GetApprovedCommentsPage(BLOGPOST_ID, int.MaxValue, 100);
+
+        Assert.Equal(2, page.Total);
+        Assert.Empty(page.Comments);
+        Assert.Equal(2, huge.Total);
+        Assert.Empty(huge.Comments);
+    }
+
+    [Fact]
+    public async Task ApprovedCommentsPageReturnsExactlyPageSizeRows()
+    {
+        var repo = CreateRepo();
+        var now = DateTime.Now;
+        for (var n = 0; n < 7; n++)
+        {
+            await AddComment(repo, BLOGPOST_ID, Guid.NewGuid(), now.AddMinutes(-n - 1));
+        }
+
+        var page = await repo.GetApprovedCommentsPage(BLOGPOST_ID, 0, 3);
+
+        Assert.Equal(7, page.Total);
+        Assert.Equal(3, page.Comments.Count);
+    }
+
+    [Fact]
+    public async Task ApprovedCommentsPageOfPostWithoutCommentsIsEmpty()
+    {
+        var page = await CreateRepo().GetApprovedCommentsPage(Guid.NewGuid(), 0, 10);
+
+        Assert.Equal(0, page.Total);
+        Assert.Empty(page.Comments);
     }
 }
