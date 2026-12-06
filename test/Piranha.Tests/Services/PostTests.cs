@@ -1230,4 +1230,229 @@ public class PostTests : BaseTestsAsync
             Assert.Empty(related);
         }
     }
+
+    private Task<Piranha.Models.PostSearchResult<Guid>> SearchIds(Guid archiveId, string text,
+        int index = 0, int pageSize = 10, IEnumerable<string> hidden = null)
+    {
+        var repo = new Piranha.Repositories.PostRepository(GetDb(),
+            new Piranha.Services.ContentServiceFactory(new Piranha.Services.ContentFactory(_services)));
+        return repo.SearchPublished(archiveId, text, index, pageSize, hidden);
+    }
+
+    private static async Task<Guid> SaveSearchPost(IApi api, Guid archiveId, string title, DateTime? published,
+        string excerpt = null, string category = "Cat", string[] tags = null, string[] permissions = null)
+    {
+        var post = await MyPost.CreateAsync(api);
+        post.BlogId = archiveId;
+        post.Category = new Models.Taxonomy { Title = category };
+        post.Title = title;
+        post.Excerpt = excerpt;
+        post.Published = published;
+        foreach (var tag in tags ?? new string[0])
+        {
+            post.Tags.Add(new Models.Taxonomy { Title = tag });
+        }
+        foreach (var permission in permissions ?? new string[0])
+        {
+            post.Permissions.Add(permission);
+        }
+        await api.Posts.SaveAsync(post);
+        return post.Id;
+    }
+
+    [Fact]
+    public async Task SearchPublishedRequiresEveryTermAcrossTitleExcerptCategoryAndTag()
+    {
+        await WithRelatedArchives(async (api, a, b) =>
+        {
+            var all = await SaveSearchPost(api, a, "Alpha story", Day0, "about beta", "Gamma", new[] { "delta" });
+            await SaveSearchPost(api, a, "Alpha only", Day0.AddDays(1), "nothing", "Other", new[] { "none" });
+            await SaveSearchPost(api, a, "Other", Day0.AddDays(2), "beta", "Gamma", new[] { "delta" });
+
+            var result = await SearchIds(a, "alpha beta gamma delta");
+
+            Assert.Equal(1, result.Total);
+            Assert.Equal(new[] { all }, result.Posts);
+        });
+    }
+
+    [Fact]
+    public async Task SearchPublishedMatchesEachFieldOnItsOwn()
+    {
+        await WithRelatedArchives(async (api, a, b) =>
+        {
+            var title = await SaveSearchPost(api, a, "Zebra", Day0.AddDays(1));
+            var excerpt = await SaveSearchPost(api, a, "Two", Day0.AddDays(2), "has a zebra inside");
+            var category = await SaveSearchPost(api, a, "Three", Day0.AddDays(3), null, "Zebras");
+            var tag = await SaveSearchPost(api, a, "Four", Day0.AddDays(4), null, "Cat", new[] { "zebra" });
+            await SaveSearchPost(api, a, "Five", Day0.AddDays(5));
+
+            var result = await SearchIds(a, "zebra");
+
+            Assert.Equal(4, result.Total);
+            Assert.Equal(new[] { tag, category, excerpt, title }, result.Posts);
+        });
+    }
+
+    [Fact]
+    public async Task SearchPublishedIgnoresCase()
+    {
+        await WithRelatedArchives(async (api, a, b) =>
+        {
+            var id = await SaveSearchPost(api, a, "Mixed CASE Title", Day0);
+
+            Assert.Equal(new[] { id }, (await SearchIds(a, "mixed case")).Posts);
+            Assert.Equal(new[] { id }, (await SearchIds(a, "TITLE")).Posts);
+        });
+    }
+
+    [Theory]
+    [InlineData("100%", "100% sure", "100 sure")]
+    [InlineData("a_c", "a_c here", "abc here")]
+    [InlineData("[ab]", "see [ab] now", "see a now")]
+    public async Task SearchPublishedTreatsWildcardCharactersAsLiterals(string text, string match, string other)
+    {
+        await WithRelatedArchives(async (api, a, b) =>
+        {
+            var id = await SaveSearchPost(api, a, match, Day0);
+            await SaveSearchPost(api, a, other, Day0.AddDays(1));
+
+            var result = await SearchIds(a, text);
+
+            Assert.Equal(1, result.Total);
+            Assert.Equal(new[] { id }, result.Posts);
+        });
+    }
+
+    [Fact]
+    public async Task SearchPublishedLeavesOutDraftsScheduledAndOtherArchives()
+    {
+        await WithRelatedArchives(async (api, a, b) =>
+        {
+            var ok = await SaveSearchPost(api, a, "Needle ok", Day0);
+            await SaveSearchPost(api, a, "Needle draft", null);
+            await SaveSearchPost(api, a, "Needle scheduled", new DateTime(2999, 1, 1));
+            await SaveSearchPost(api, b, "Needle elsewhere", Day0);
+
+            var result = await SearchIds(a, "needle");
+
+            Assert.Equal(1, result.Total);
+            Assert.Equal(new[] { ok }, result.Posts);
+        });
+    }
+
+    [Fact]
+    public async Task SearchPublishedLeavesOutPostsWithAHiddenPermission()
+    {
+        await WithRelatedArchives(async (api, a, b) =>
+        {
+            var open = await SaveSearchPost(api, a, "Needle open", Day0);
+            var allowed = await SaveSearchPost(api, a, "Needle allowed", Day0.AddDays(1), permissions: new[] { "Allowed" });
+            await SaveSearchPost(api, a, "Needle hidden", Day0.AddDays(2), permissions: new[] { "Allowed", "Hidden" });
+
+            var result = await SearchIds(a, "needle", hidden: new[] { "Hidden" });
+
+            Assert.Equal(2, result.Total);
+            Assert.Equal(new[] { allowed, open }, result.Posts);
+            Assert.Equal(3, (await SearchIds(a, "needle")).Total);
+            Assert.Equal(3, (await SearchIds(a, "needle", hidden: new string[0])).Total);
+        });
+    }
+
+    [Fact]
+    public async Task SearchPublishedOrdersNewestFirstThenLastModifiedThenTitle()
+    {
+        await WithRelatedArchives(async (api, a, b) =>
+        {
+            var oldest = await SaveSearchPost(api, a, "Needle oldest", Day0);
+            var newest = await SaveSearchPost(api, a, "Needle newest", Day0.AddDays(5));
+            var middle = await SaveSearchPost(api, a, "Needle middle", Day0.AddDays(2));
+
+            Assert.Equal(new[] { newest, middle, oldest }, (await SearchIds(a, "needle")).Posts);
+        });
+    }
+
+    [Fact]
+    public async Task SearchPublishedPagesWithTheFullTotal()
+    {
+        await WithRelatedArchives(async (api, a, b) =>
+        {
+            var ids = new List<Guid>();
+            for (var i = 1; i <= 7; i++)
+            {
+                ids.Add(await SaveSearchPost(api, a, "Needle " + i, Day0.AddDays(i)));
+            }
+            ids.Reverse();
+
+            var first = await SearchIds(a, "needle", 0, 3);
+            var last = await SearchIds(a, "needle", 2, 3);
+
+            Assert.Equal(7, first.Total);
+            Assert.Equal(3, first.Posts.Count);
+            Assert.Equal(ids.Take(3), first.Posts);
+            Assert.Equal(7, last.Total);
+            Assert.Equal(ids.Skip(6), last.Posts);
+        });
+    }
+
+    [Fact]
+    public async Task SearchPublishedPastTheEndIsEmptyWithTheTotal()
+    {
+        await WithRelatedArchives(async (api, a, b) =>
+        {
+            await SaveSearchPost(api, a, "Needle", Day0);
+
+            var result = await SearchIds(a, "needle", 5, 10);
+            var overflow = await SearchIds(a, "needle", int.MaxValue, 10);
+
+            Assert.Equal(1, result.Total);
+            Assert.Empty(result.Posts);
+            Assert.Empty(overflow.Posts);
+        });
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("a")]
+    [InlineData(" a ")]
+    public async Task SearchPublishedWithShortOrBlankTextIsEmpty(string text)
+    {
+        await WithRelatedArchives(async (api, a, b) =>
+        {
+            await SaveSearchPost(api, a, "A title", Day0);
+
+            var result = await SearchIds(a, text);
+
+            Assert.Equal(0, result.Total);
+            Assert.NotNull(result.Posts);
+            Assert.Empty(result.Posts);
+        });
+    }
+
+    [Fact]
+    public async Task SearchPublishedReturnsExactlyPageSizeIdsOverMoreMatches()
+    {
+        await WithRelatedArchives(async (api, a, b) =>
+        {
+            for (var i = 1; i <= 9; i++)
+            {
+                await SaveSearchPost(api, a, "Needle " + i, Day0.AddDays(i));
+            }
+
+            var result = await SearchIds(a, "needle", 0, 4);
+
+            Assert.Equal(4, result.Posts.Count);
+            Assert.Equal(9, result.Total);
+        });
+    }
+
+    [Fact]
+    public void GetTermsTrimsSplitsDistinctsAndLowerCases()
+    {
+        Assert.Equal(new[] { "foo", "bar" }, Piranha.Models.PostSearch.GetTerms("  Foo   BAR foo "));
+        Assert.Empty(Piranha.Models.PostSearch.GetTerms(null));
+        Assert.Empty(Piranha.Models.PostSearch.GetTerms(" x "));
+    }
 }
