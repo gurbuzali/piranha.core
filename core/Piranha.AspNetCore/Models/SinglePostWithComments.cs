@@ -55,6 +55,15 @@ public class SinglePostWithComments<T> : SinglePost<T> where T : PostBase
     public string CommentBody { get; set; }
 
     /// <summary>
+    /// Gets if the comment submitted just before this page was shown is
+    /// held for approval. It is true only once, so the page can show a
+    /// notice after the redirect.
+    /// </summary>
+    public bool IsCommentHeld { get; set; }
+
+    private const string CommentHeldKey = "CommentHeld";
+
+    /// <summary>
     /// Default constructor.
     /// </summary>
     /// <param name="api">The current api</param>
@@ -74,20 +83,38 @@ public class SinglePostWithComments<T> : SinglePost<T> where T : PostBase
         {
             Comments = await _api.Posts.GetAllCommentsAsync(Data.Id);
         }
+
+        // Show the held notice once: the flag is removed as it is read
+        IsCommentHeld = false;
+        var tempData = TempData;
+        if (tempData != null && tempData.ContainsKey(CommentHeldKey))
+        {
+            IsCommentHeld = tempData[CommentHeldKey] is true;
+            tempData.Remove(CommentHeldKey);
+        }
         return result;
     }
 
     /// <summary>
-    /// Gets the model data.
+    /// Saves the comment posted from the comment form. A post that does not
+    /// accept comments (it is not published, or its comments are disabled or
+    /// closed) answers 403 and nothing is saved.
     /// </summary>
     /// <param name="id">The requested model id</param>
     /// <param name="draft">If the draft should be fetched</param>
     public virtual async Task<IActionResult> OnPostSaveComment(Guid id, bool draft = false)
     {
+        // The form is only shown for a post that accepts comments, so this is a forged or stale request
+        var post = await _api.Posts.GetByIdAsync<PostInfo>(id);
+        if (post != null && !PostCommentRule.AcceptsComments(post))
+        {
+            return StatusCode(StatusCodes.Status403Forbidden);
+        }
+
         // Create the comment
         var comment = new PostComment
         {
-            IpAddress = Request.HttpContext.Connection.RemoteIpAddress.ToString(),
+            IpAddress = Request.HttpContext.Connection.RemoteIpAddress?.ToString(),
             UserAgent = Request.Headers.ContainsKey("User-Agent") ? Request.Headers["User-Agent"].ToString() : "",
             Author = CommentAuthor,
             Email = CommentEmail,
@@ -95,7 +122,24 @@ public class SinglePostWithComments<T> : SinglePost<T> where T : PostBase
             Body = CommentBody
         };
 
-        await _api.Posts.SaveCommentAndVerifyAsync(id, comment);
+        try
+        {
+            await _api.Posts.SaveCommentAndVerifyAsync(id, comment);
+        }
+        catch (CommentsNotAcceptedException)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden);
+        }
+
+        // Tell the page after the redirect that the comment waits for approval
+        if (!comment.IsApproved)
+        {
+            var tempData = TempData;
+            if (tempData != null)
+            {
+                tempData[CommentHeldKey] = true;
+            }
+        }
 
         Data = await _loader.GetPostAsync<T>(id, HttpContext.User, draft);
 
