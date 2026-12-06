@@ -15,6 +15,16 @@ namespace RazorWeb.Controllers;
 [ApiExplorerSettings(IgnoreApi = true)]
 public class SetupController : Controller
 {
+    /// <summary>
+    /// The number of demo posts that give the archive search more than one page of matches.
+    /// </summary>
+    private const int SearchDemoPostCount = 6;
+
+    /// <summary>
+    /// How many days before the other demo posts the search demo posts are dated.
+    /// </summary>
+    private const int SearchDemoDaysBack = 4;
+
     private readonly IApi _api;
 
     public SetupController(IApi api)
@@ -293,6 +303,24 @@ public class SetupController : Controller
                     "<p>Praesent commodo cursus magna, vel scelerisque nisl consectetur et. Vestibulum id ligula porta felis euismod semper. Maecenas faucibus mollis interdum.</p>"
             });
             await _api.Posts.SaveAsync(related);
+        }
+
+        // Posts for the archive search demo. "rust" and "rust language" match all of them, more than one
+        // page of results. They have their own category and tag, so they leave the related posts alone.
+        for (var n = 1; n <= SearchDemoPostCount; n++)
+        {
+            var demo = await StandardPost.CreateAsync(_api);
+            demo.BlogId = blogPage.Id;
+            demo.Category = "Rust";
+            demo.Tags.Add("Rust");
+            demo.Title = $"Rust language note {n}";
+            demo.Excerpt = $"A short note about the Rust language, part {n}.";
+            demo.Published = DateTime.Now.AddDays(-(SearchDemoDaysBack + n));
+            demo.Blocks.Add(new HtmlBlock
+            {
+                Body = $"<p>Note {n} on the Rust language.</p>"
+            });
+            await _api.Posts.SaveAsync(demo);
         }
 
         var comment = new Piranha.Models.PostComment
