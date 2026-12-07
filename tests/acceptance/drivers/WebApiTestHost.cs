@@ -3,7 +3,9 @@ using System.Collections.Generic;
 using System.IO;
 using System.Net;
 using System.Net.Http;
+using System.Reflection;
 using System.Security.Claims;
+using System.Security.Cryptography;
 using System.Text.Encodings.Web;
 using System.Threading;
 using System.Threading.Tasks;
@@ -11,7 +13,9 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ApplicationParts;
 using Microsoft.AspNetCore.Mvc.Infrastructure;
+using Microsoft.AspNetCore.Razor.Hosting;
 using PageContext = Microsoft.AspNetCore.Mvc.RazorPages.PageContext;
 using Microsoft.AspNetCore.Mvc.ViewFeatures;
 using Piranha.AspNetCore.Models;
@@ -109,8 +113,19 @@ namespace Piranha.Acceptance.Drivers
             Path.Combine(Path.GetTempPath(), "piranha-acceptance-" + Guid.NewGuid().ToString("N") + ".db");
         private static bool _initialized;
 
+        /// <summary>
+        /// The RazorWeb example site's assembly, which carries its compiled Razor views. It is loaded from the site's own build output
+        /// (examples/RazorWeb/bin/&lt;configuration&gt;/&lt;framework&gt; of this test run), which the solution build and <c>aura sut start razorweb</c>
+        /// produce; the acceptance project does not reference the site. Loading fails when that build is missing, or when a view's source
+        /// no longer matches the checksum compiled into it, so a stale build can never render an old page.
+        /// </summary>
+        private static readonly Lazy<Assembly> SitePagesAssembly = new Lazy<Assembly>(LoadSitePages);
+
+        private static bool _sitePostTypeBuilt;
+
         private readonly TestServer _server;
         private readonly Caller _caller;
+        private readonly Type _postType;
 
         /// <summary>The base address used when none is given.</summary>
         public const string DefaultBaseAddress = "http://localhost";
@@ -121,10 +136,11 @@ namespace Piranha.Acceptance.Drivers
         /// <summary>A published date far in the future, so a post stays unpublished-yet.</summary>
         public static readonly DateTime FarFuture = new DateTime(2999, 1, 1, 12, 0, 0);
 
-        private WebApiTestHost(TestServer server, Caller caller, string baseAddress)
+        private WebApiTestHost(TestServer server, Caller caller, string baseAddress, Type postType)
         {
             _server = server;
             _caller = caller;
+            _postType = postType;
             BaseAddress = baseAddress;
             server.BaseAddress = new Uri(baseAddress + "/");
             Client = server.CreateClient();
@@ -152,6 +168,8 @@ namespace Piranha.Acceptance.Drivers
         /// <param name="routingOptions">Configures the RoutingMiddleware options (e.g. UseFeedRouting); null keeps the defaults.</param>
         /// <param name="echoRoutedRequest">Whether a request the routing middleware did not answer is answered with the routed path and query as plain text (e.g. /post?id=..), so the route chosen is observable; needs <paramref name="siteRouting"/>.</param>
         /// <param name="callerHoldsMembersPermission">Whether the calling user holds the <see cref="MembersPermission"/> public permission.</param>
+        /// <param name="renderSitePages">Whether the host also renders the RazorWeb example's compiled Razor pages (e.g. Pages/Post.cshtml) for the
+        /// permalinks the routing middleware resolves; turns <paramref name="siteRouting"/> on. See <see cref="SitePagesAssembly"/>.</param>
         /// <returns>The running host; dispose it to release it.</returns>
         public static WebApiTestHost Start(
             bool allowAnonymousAccess = true,
@@ -160,8 +178,12 @@ namespace Piranha.Acceptance.Drivers
             string baseAddress = DefaultBaseAddress,
             Action<RoutingOptions> routingOptions = null,
             bool echoRoutedRequest = false,
-            bool callerHoldsMembersPermission = false)
+            bool callerHoldsMembersPermission = false,
+            bool renderSitePages = false)
         {
+            // Load (and check) the site's pages before taking the host lock, so a missing build fails without holding it.
+            var sitePages = renderSitePages ? SitePagesAssembly.Value : null;
+            siteRouting = siteRouting || renderSitePages;
             HostLock.Wait();
             try
             {
@@ -189,6 +211,17 @@ namespace Piranha.Acceptance.Drivers
                             {
                                 services.Configure(routingOptions);
                             }
+                        }
+                        if (sitePages != null)
+                        {
+                            // The real views of the example site, compiled into its assembly: the page, its layout and its display templates.
+                            services.AddRazorPages().ConfigureApplicationPartManager(manager =>
+                            {
+                                foreach (var part in ApplicationPartFactory.GetApplicationPartFactory(sitePages).GetApplicationParts(sitePages))
+                                {
+                                    manager.ApplicationParts.Add(part);
+                                }
+                            });
                         }
                     })
                     .Configure(app =>
@@ -230,11 +263,25 @@ namespace Piranha.Acceptance.Drivers
                         app.UseRouting();
                         app.UseAuthentication();
                         app.UseAuthorization();
-                        app.UseEndpoints(e => e.MapControllers());
+                        app.UseEndpoints(e =>
+                        {
+                            e.MapControllers();
+                            if (sitePages != null)
+                            {
+                                e.MapRazorPages();
+                            }
+                        });
                     });
                 var server = new TestServer(builder);
                 EnsureInitialized(server);
-                return new WebApiTestHost(server, caller, (baseAddress ?? DefaultBaseAddress).TrimEnd('/'));
+                var postType = typeof(AcceptancePost);
+                if (sitePages != null)
+                {
+                    // The site's post page is a SinglePostWithComments<StandardPost>: it loads only posts of the site's StandardPost type.
+                    postType = sitePages.GetType("RazorWeb.Models.StandardPost", throwOnError: true);
+                    EnsureSitePostType(server, postType);
+                }
+                return new WebApiTestHost(server, caller, (baseAddress ?? DefaultBaseAddress).TrimEnd('/'), postType);
             }
             catch
             {
@@ -287,6 +334,20 @@ namespace Piranha.Acceptance.Drivers
         }
 
         /// <summary>
+        /// Gets the permalink (site-relative url) of a post, as the site links it.
+        /// </summary>
+        /// <param name="postId">The post id.</param>
+        /// <returns>The permalink, e.g. /blog/my-post.</returns>
+        public string GetPostPermalink(Guid postId)
+        {
+            using (var scope = _server.Services.CreateScope())
+            {
+                var api = scope.ServiceProvider.GetRequiredService<IApi>();
+                return api.Posts.GetByIdAsync<PostInfo>(postId).GetAwaiter().GetResult().Permalink;
+            }
+        }
+
+        /// <summary>
         /// Gets the saved permalink (site-relative url) of an archive.
         /// </summary>
         /// <param name="archiveId">The archive id.</param>
@@ -331,39 +392,77 @@ namespace Piranha.Acceptance.Drivers
             using (var scope = _server.Services.CreateScope())
             {
                 var api = scope.ServiceProvider.GetRequiredService<IApi>();
-                var post = AcceptancePost.CreateAsync(api).GetAwaiter().GetResult();
-                post.Id = Guid.NewGuid();
-                post.BlogId = archiveId;
-                post.Title = title;
-                post.Slug = slug;
-                post.Excerpt = excerpt;
-                post.Category = new Taxonomy { Title = category ?? "Acceptance" };
-                post.Published = published;
-                if (enableComments.HasValue)
+                Action<PostBase> fill = post => FillPost(
+                    post, archiveId, title, published, blockText, excerpt, category, slug, tags, permission, enableComments, closeCommentsAfterDays);
+                if (_postType == typeof(AcceptancePost))
                 {
-                    post.EnableComments = enableComments.Value;
+                    return CreatePostOf<AcceptancePost>(api, fill);
                 }
-                if (closeCommentsAfterDays.HasValue)
+                // A host that renders the site's pages seeds the site's own post type: its post page loads only posts of that type.
+                var create = typeof(WebApiTestHost).GetMethod(nameof(CreatePostOf), BindingFlags.NonPublic | BindingFlags.Static).MakeGenericMethod(_postType);
+                try
                 {
-                    post.CloseCommentsAfterDays = closeCommentsAfterDays.Value;
+                    return (Guid)create.Invoke(null, new object[] { api, fill });
                 }
-                if (tags != null)
+                catch (TargetInvocationException ex) when (ex.InnerException != null)
                 {
-                    foreach (var tag in tags)
-                    {
-                        post.Tags.Add(new Taxonomy { Title = tag });
-                    }
+                    System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex.InnerException).Throw();
+                    throw;
                 }
-                if (permission != null)
+            }
+        }
+
+        private static Guid CreatePostOf<TPost>(IApi api, Action<PostBase> fill) where TPost : Post<TPost>
+        {
+            var post = Post<TPost>.CreateAsync(api).GetAwaiter().GetResult();
+            fill(post);
+            api.Posts.SaveAsync(post).GetAwaiter().GetResult();
+            return post.Id;
+        }
+
+        private static void FillPost(
+            PostBase post,
+            Guid archiveId,
+            string title,
+            DateTime? published,
+            string blockText,
+            string excerpt,
+            string category,
+            string slug,
+            System.Collections.Generic.IEnumerable<string> tags,
+            string permission,
+            bool? enableComments,
+            int? closeCommentsAfterDays)
+        {
+            post.Id = Guid.NewGuid();
+            post.BlogId = archiveId;
+            post.Title = title;
+            post.Slug = slug;
+            post.Excerpt = excerpt;
+            post.Category = new Taxonomy { Title = category ?? "Acceptance" };
+            post.Published = published;
+            if (enableComments.HasValue)
+            {
+                post.EnableComments = enableComments.Value;
+            }
+            if (closeCommentsAfterDays.HasValue)
+            {
+                post.CloseCommentsAfterDays = closeCommentsAfterDays.Value;
+            }
+            if (tags != null)
+            {
+                foreach (var tag in tags)
                 {
-                    post.Permissions.Add(permission);
+                    post.Tags.Add(new Taxonomy { Title = tag });
                 }
-                if (blockText != null)
-                {
-                    post.Blocks.Add(new TextBlock { Body = blockText });
-                }
-                api.Posts.SaveAsync(post).GetAwaiter().GetResult();
-                return post.Id;
+            }
+            if (permission != null)
+            {
+                post.Permissions.Add(permission);
+            }
+            if (blockText != null)
+            {
+                post.Blocks.Add(new TextBlock { Body = blockText });
             }
         }
 
@@ -675,6 +774,75 @@ namespace Piranha.Acceptance.Drivers
             Client.Dispose();
             _server.Dispose();
             HostLock.Release();
+        }
+
+        private static Assembly LoadSitePages()
+        {
+            // The test runs from tests/acceptance/bin/<configuration>/<framework>/: the site is built to the same configuration and framework.
+            var output = new DirectoryInfo(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+            var framework = output.Name;
+            var configuration = output.Parent?.Name;
+            var root = output;
+            while (root != null && !File.Exists(Path.Combine(root.FullName, "Piranha.sln")))
+            {
+                root = root.Parent;
+            }
+            if (root == null || configuration == null)
+            {
+                throw new InvalidOperationException("The repository root (Piranha.sln) was not found above " + output.FullName);
+            }
+            var siteRoot = Path.Combine(root.FullName, "examples", "RazorWeb");
+            var file = Path.Combine(siteRoot, "bin", configuration, framework, "RazorWeb.dll");
+            if (!File.Exists(file))
+            {
+                throw new InvalidOperationException(
+                    "The RazorWeb site is not built at " + file + ": build examples/RazorWeb (" + configuration + ", " + framework + ") first");
+            }
+            var assembly = Assembly.LoadFrom(file);
+
+            var stale = new List<string>();
+            foreach (var item in new RazorCompiledItemLoader().LoadItems(assembly))
+            {
+                foreach (var checksum in item.Type.GetCustomAttributes<RazorSourceChecksumAttribute>())
+                {
+                    var source = Path.Combine(siteRoot, checksum.Identifier.TrimStart('/').Replace('/', Path.DirectorySeparatorChar));
+                    if (!File.Exists(source))
+                    {
+                        continue;
+                    }
+                    byte[] hash;
+                    using (var algorithm = checksum.ChecksumAlgorithm == "SHA1" ? (HashAlgorithm)SHA1.Create() : SHA256.Create())
+                    {
+                        hash = algorithm.ComputeHash(File.ReadAllBytes(source));
+                    }
+                    if (!string.Equals(Convert.ToHexString(hash), checksum.Checksum, StringComparison.OrdinalIgnoreCase))
+                    {
+                        stale.Add(checksum.Identifier);
+                    }
+                }
+            }
+            if (stale.Count > 0)
+            {
+                throw new InvalidOperationException(
+                    "The RazorWeb build at " + file + " is older than its views (" + string.Join(", ", stale) + "): rebuild examples/RazorWeb");
+            }
+            return assembly;
+        }
+
+        private static void EnsureSitePostType(TestServer server, Type postType)
+        {
+            lock (InitLock)
+            {
+                if (_sitePostTypeBuilt)
+                {
+                    return;
+                }
+                using (var scope = server.Services.CreateScope())
+                {
+                    new ContentTypeBuilder(scope.ServiceProvider.GetRequiredService<IApi>()).AddType(postType).Build();
+                }
+                _sitePostTypeBuilt = true;
+            }
         }
 
         private static void EnsureInitialized(TestServer server)

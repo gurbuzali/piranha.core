@@ -9,8 +9,9 @@ using Xunit;
 namespace Piranha.Acceptance.Features
 {
     /// <summary>
-    /// Previous and next links on the post page (AC-011, AC-012). The two running-site tests need the SUT razorweb
-    /// running on a fresh piranha.db seeded through GET /seed (as <see cref="RelatedPostsPageTests"/>); the others use the page model over the in-process host.
+    /// Previous and next links on the post page (AC-011, AC-012). The running-site tests need the SUT razorweb
+    /// running on a fresh piranha.db seeded through GET /seed (as <see cref="RelatedPostsPageTests"/>); the page-model tests use the in-process
+    /// host; the rendered-page tests render the real Pages/Post.cshtml in that host from the RazorWeb build (examples/RazorWeb/bin).
     /// </summary>
     public class PostAdjacentPageTests
     {
@@ -32,6 +33,8 @@ namespace Piranha.Acceptance.Features
             Assert.NotNull(outcome.Next);
             Assert.False(string.IsNullOrWhiteSpace(outcome.Previous.Title), "The previous link shows no title");
             Assert.False(string.IsNullOrWhiteSpace(outcome.Next.Title), "The next link shows no title");
+            Assert.Equal(outcome.ExpectedPreviousTitle, outcome.Previous.Title);
+            Assert.Equal(outcome.ExpectedNextTitle, outcome.Next.Title);
             Assert.Equal(outcome.ExpectedPreviousHref, outcome.Previous.Href);
             Assert.Equal(outcome.ExpectedNextHref, outcome.Next.Href);
             Assert.True(outcome.RelatedPresent, "The post page has no related-posts section, so the order cannot be checked");
@@ -51,6 +54,8 @@ namespace Piranha.Acceptance.Features
             Assert.Null(outcome.Previous);
             Assert.NotNull(outcome.Next);
             Assert.Equal(outcome.ExpectedNextHref, outcome.Next.Href);
+            Assert.False(string.IsNullOrWhiteSpace(outcome.ExpectedNextTitle), "The newer neighbour's page shows no title");
+            Assert.Equal(outcome.ExpectedNextTitle, outcome.Next.Title);
         }
 
         // aura-scenario: Scenario: The post page ends with previous and next links before the related posts
@@ -67,6 +72,25 @@ namespace Piranha.Acceptance.Features
 
         // aura-scenario: Scenario: The post page ends with previous and next links before the related posts
         [Fact]
+        public void PostPage_RenderedForAPostAloneInItsArchive_HasNoAdjacentBlock()
+        {
+            // A post close by in another archive is never its neighbour.
+            var spec = new AdjacentPostsSpec(
+                RelatedPostSeed.Published("Alone", Jan(5), "News"),
+                RelatedPostSeed.Published("Elsewhere older", Jan(4), "News").InArchive(2),
+                RelatedPostSeed.Published("Elsewhere newer", Jan(6), "News").InArchive(2));
+
+            var page = _dsl.AdjacentLinksOnRenderedPostPage(spec);
+
+            Assert.Equal("Alone", page.Heading);
+            Assert.False(page.NavPresent, "The page renders an adjacent-posts block with no neighbour to link");
+            Assert.False(page.MentionsAdjacentPosts, "The page renders adjacent-posts markup with no neighbour to link");
+            Assert.Null(page.Previous);
+            Assert.Null(page.Next);
+        }
+
+        // aura-scenario: Scenario: The post page ends with previous and next links before the related posts
+        [Fact]
         public void PostPage_NewestAndOldestOnTheRunningSite_OfferNoLinkBeyondTheEnds()
         {
             var slugs = _dsl.ArchivePostSlugsNewestFirst();
@@ -77,8 +101,12 @@ namespace Piranha.Acceptance.Features
 
             Assert.Null(newest.Next);
             Assert.NotNull(newest.Previous);
+            Assert.Equal(newest.ExpectedPreviousHref, newest.Previous.Href);
+            Assert.False(string.IsNullOrWhiteSpace(newest.ExpectedPreviousTitle), "The older neighbour's page shows no title");
+            Assert.Equal(newest.ExpectedPreviousTitle, newest.Previous.Title);
             Assert.Null(oldest.Previous);
             Assert.NotNull(oldest.Next);
+            Assert.Equal(oldest.ExpectedNextTitle, oldest.Next.Title);
             foreach (var outcome in new[] { newest, oldest })
             {
                 // A nav is only rendered when it holds a link, never an empty one.
@@ -123,6 +151,42 @@ namespace Piranha.Acceptance.Features
 
             Assert.Equal("Newer public", withoutPermission.NextTitle);
             Assert.Equal("Members only", withPermission.NextTitle);
+        }
+
+        // aura-scenario: Scenario: The post page never links to a draft, a future post or a post the reader may not see
+        [Fact]
+        public void PostPage_RenderedAmongADraftAFuturePostAndAMembersOnlyPost_LinksOnlyTheVisibleNeighbours()
+        {
+            // Unfiltered, the members-only post would be the subject's previous and the future post its next;
+            // the draft has no date and must never appear at all.
+            var spec = new AdjacentPostsSpec(
+                RelatedPostSeed.Published("Subject", Jan(5), "News"),
+                RelatedPostSeed.Published("Older public", Jan(1), "News"),
+                RelatedPostSeed.Published("Members only", Jan(3), "News").WithPermission(WebApiTestHost.MembersPermission),
+                RelatedPostSeed.Draft("Draft", "News"),
+                RelatedPostSeed.FutureDated("Future", "News"));
+
+            var reader = _dsl.AdjacentLinksOnRenderedPostPage(spec, readerHoldsMembers: false);
+
+            Assert.Equal("Subject", reader.Heading);
+            Assert.True(reader.NavPresent, "The page has no adjacent-posts block although an older public post exists");
+            Assert.Equal(1, reader.NavLinkCount);
+            Assert.NotNull(reader.Previous);
+            Assert.Equal("Older public", reader.Previous.Title);
+            Assert.Equal(reader.Permalinks["Older public"], reader.Previous.Href);
+            Assert.Null(reader.Next);
+            foreach (var hidden in new[] { "Members only", "Draft", "Future" })
+            {
+                Assert.NotEqual(reader.Permalinks[hidden], reader.Previous.Href);
+            }
+
+            // Control: the members-only post is the direct previous neighbour, hidden only by the reader's missing permission.
+            var member = _dsl.AdjacentLinksOnRenderedPostPage(spec, readerHoldsMembers: true);
+
+            Assert.NotNull(member.Previous);
+            Assert.Equal("Members only", member.Previous.Title);
+            Assert.Equal(member.Permalinks["Members only"], member.Previous.Href);
+            Assert.Null(member.Next);
         }
     }
 }

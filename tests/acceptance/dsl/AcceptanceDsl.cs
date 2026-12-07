@@ -687,7 +687,7 @@ namespace Piranha.Acceptance.Dsl
         /// <summary>
         /// Opens the post page of the given slug on the running site and reads its previous/next navigation: the
         /// <c>adjacent-posts</c> block, its rel="prev" and rel="next" links with their titles, whether the block comes before the
-        /// related-posts section, and the neighbours the archive order expects for that post.
+        /// related-posts section, and the neighbours the archive order expects for that post, with the titles their own pages show.
         /// </summary>
         /// <param name="postSlug">The slug of the post under /blog.</param>
         /// <returns>What the page shows of the adjacent posts and what it should show.</returns>
@@ -695,22 +695,10 @@ namespace Piranha.Acceptance.Dsl
         public PostPageAdjacentOutcome PostPageAdjacentLinks(string postSlug)
         {
             var html = Page("/blog/" + postSlug);
-            var nav = Regex.Match(
-                html, "<nav[^>]*class=\"[^\"]*\\badjacent-posts\\b[^\"]*\"[^>]*>(.*?)</nav>", RegexOptions.Singleline);
-            AdjacentLink previous = null, next = null;
+            var nav = ReadAdjacentNav(html);
             var beforeRelated = true;
-            if (nav.Success)
+            if (nav.Present)
             {
-                foreach (Match anchor in Regex.Matches(nav.Groups[1].Value, "<a\\b([^>]*)>(.*?)</a>", RegexOptions.Singleline))
-                {
-                    var rel = Regex.Match(anchor.Groups[1].Value, "rel=\"([^\"]*)\"");
-                    var href = Regex.Match(anchor.Groups[1].Value, "href=\"([^\"]*)\"");
-                    var link = new AdjacentLink(
-                        WebUtility.HtmlDecode(Regex.Replace(anchor.Groups[2].Value, "<[^>]+>", " ")).Trim(),
-                        href.Success ? href.Groups[1].Value : string.Empty);
-                    if (rel.Success && rel.Groups[1].Value == "prev") { previous = link; }
-                    if (rel.Success && rel.Groups[1].Value == "next") { next = link; }
-                }
                 var related = Regex.Match(html, "<section[^>]*class=\"[^\"]*\\brelated-posts\\b");
                 beforeRelated = related.Success && nav.Index < related.Index;
             }
@@ -720,11 +708,87 @@ namespace Piranha.Acceptance.Dsl
             var at = slugs.IndexOf(postSlug);
             var expectedPrevious = at >= 0 && at + 1 < slugs.Count ? "/blog/" + slugs[at + 1] : null;
             var expectedNext = at > 0 ? "/blog/" + slugs[at - 1] : null;
-            return new PostPageAdjacentOutcome(nav.Success, previous, next, beforeRelated, expectedPrevious, expectedNext)
+            return new PostPageAdjacentOutcome(nav.Present, nav.Previous, nav.Next, beforeRelated, expectedPrevious, expectedNext)
             {
                 RelatedPresent = relatedPresent,
-                NavLinkCount = nav.Success ? Regex.Matches(nav.Groups[1].Value, "<a\\b[^>]*href=\"[^\"]+\"").Count : 0
+                NavLinkCount = nav.LinkCount,
+                // The title each neighbour's own page shows in its heading: what its link should read.
+                ExpectedPreviousTitle = expectedPrevious == null ? null : HeadingOf(Page(expectedPrevious)),
+                ExpectedNextTitle = expectedNext == null ? null : HeadingOf(Page(expectedNext))
             };
+        }
+
+        /// <summary>
+        /// Seeds the posts of the spec, then renders the subject's post page in process through the real RazorWeb page
+        /// (Pages/Post.cshtml with its layout, compiled into the site's build) at the permalink the routing middleware resolves,
+        /// for a reader who holds the members permission or not, and reads its previous/next navigation.
+        /// </summary>
+        /// <param name="spec">The posts to seed.</param>
+        /// <param name="readerHoldsMembers">Whether the reader holds the <see cref="WebApiTestHost.MembersPermission"/> public permission.</param>
+        /// <returns>What the rendered page shows of the adjacent posts, with the permalink of every seeded post.</returns>
+        // AC-011
+        // AC-012
+        public RenderedAdjacentPage AdjacentLinksOnRenderedPostPage(AdjacentPostsSpec spec, bool readerHoldsMembers = false)
+        {
+            using (var host = HttpDriver.InProcess(callerHoldsMembersPermission: readerHoldsMembers, renderSitePages: true))
+            {
+                var ids = SeedAdjacent(host, spec);
+                var permalinks = ids.ToDictionary(
+                    pair => pair.Key,
+                    pair => (string)host.Exec(
+                        HttpDriver.GetPostPermalinkAction,
+                        new Dictionary<string, object> { ["postId"] = pair.Value }).Observation["permalink"]);
+                var path = permalinks[spec.Subject.Title];
+                var result = host.Fetch(path);
+                var status = result.Observation.TryGetValue(HttpDriver.StatusKey, out var s) ? (int)s : 0;
+                var html = result.Observation.TryGetValue(HttpDriver.BodyKey, out var b) ? (string)b : string.Empty;
+                if (status != 200)
+                {
+                    throw new InvalidOperationException(
+                        "The post page " + path + " answered " + status + ": " + (html.Length > 2000 ? html.Substring(0, 2000) : html));
+                }
+                var nav = ReadAdjacentNav(html);
+                return new RenderedAdjacentPage(
+                    HeadingOf(html),
+                    nav.Present,
+                    Regex.IsMatch(html, "\\badjacent-posts\\b"),
+                    nav.Previous,
+                    nav.Next,
+                    nav.LinkCount,
+                    permalinks);
+            }
+        }
+
+        private static (bool Present, int Index, AdjacentLink Previous, AdjacentLink Next, int LinkCount) ReadAdjacentNav(string html)
+        {
+            var nav = Regex.Match(
+                html, "<nav[^>]*class=\"[^\"]*\\badjacent-posts\\b[^\"]*\"[^>]*>(.*?)</nav>", RegexOptions.Singleline);
+            if (!nav.Success)
+            {
+                return (false, -1, null, null, 0);
+            }
+            AdjacentLink previous = null, next = null;
+            foreach (Match anchor in Regex.Matches(nav.Groups[1].Value, "<a\\b([^>]*)>(.*?)</a>", RegexOptions.Singleline))
+            {
+                var rel = Regex.Match(anchor.Groups[1].Value, "rel=\"([^\"]*)\"");
+                var href = Regex.Match(anchor.Groups[1].Value, "href=\"([^\"]*)\"");
+                // The link reads "&laquo; Title" or "Title &raquo;" (decoded to the arrow characters): the arrow is decoration, the rest is the neighbour's title.
+                var text = WebUtility.HtmlDecode(Regex.Replace(anchor.Groups[2].Value, "<[^>]+>", " ")).Trim();
+                var link = new AdjacentLink(
+                    Regex.Replace(text, "^\u00AB\\s*|\\s*\u00BB$", string.Empty),
+                    href.Success ? href.Groups[1].Value : string.Empty);
+                if (rel.Success && rel.Groups[1].Value == "prev") { previous = link; }
+                if (rel.Success && rel.Groups[1].Value == "next") { next = link; }
+            }
+            return (true, nav.Index, previous, next, Regex.Matches(nav.Groups[1].Value, "<a\\b[^>]*href=\"[^\"]+\"").Count);
+        }
+
+        private static string HeadingOf(string html)
+        {
+            var heading = Regex.Match(html, "<h1[^>]*>(.*?)</h1>", RegexOptions.Singleline);
+            return heading.Success
+                ? Regex.Replace(WebUtility.HtmlDecode(Regex.Replace(heading.Groups[1].Value, "<[^>]+>", " ")), @"\s+", " ").Trim()
+                : null;
         }
 
         private static Dictionary<string, Guid> SeedAdjacent(HttpDriver host, AdjacentPostsSpec spec)
@@ -2855,7 +2919,7 @@ namespace Piranha.Acceptance.Dsl
             Href = href;
         }
 
-        /// <summary>Gets the link text.</summary>
+        /// <summary>Gets the link text without its decorative double-angle arrow (&amp;laquo; or &amp;raquo;): the title the link shows.</summary>
         public string Title { get; }
 
         /// <summary>Gets the link target.</summary>
@@ -2899,5 +2963,50 @@ namespace Piranha.Acceptance.Dsl
 
         /// <summary>Gets the permalink of the newer neighbour in the archive order, or null.</summary>
         public string ExpectedNextHref { get; }
+
+        /// <summary>Gets the title the older neighbour's own page shows in its heading, or null when there is no older neighbour.</summary>
+        public string ExpectedPreviousTitle { get; set; }
+
+        /// <summary>Gets the title the newer neighbour's own page shows in its heading, or null when there is no newer neighbour.</summary>
+        public string ExpectedNextTitle { get; set; }
+    }
+
+    /// <summary>What a post page rendered in process shows of its adjacent posts.</summary>
+    public sealed class RenderedAdjacentPage
+    {
+        /// <summary>Creates a result.</summary>
+        public RenderedAdjacentPage(
+            string heading, bool navPresent, bool mentionsAdjacentPosts, AdjacentLink previous, AdjacentLink next, int navLinkCount,
+            IReadOnlyDictionary<string, string> permalinks)
+        {
+            Heading = heading;
+            NavPresent = navPresent;
+            MentionsAdjacentPosts = mentionsAdjacentPosts;
+            Previous = previous;
+            Next = next;
+            NavLinkCount = navLinkCount;
+            Permalinks = permalinks;
+        }
+
+        /// <summary>Gets the page heading: the title of the post the page shows.</summary>
+        public string Heading { get; }
+
+        /// <summary>Gets whether the adjacent-posts block is on the page.</summary>
+        public bool NavPresent { get; }
+
+        /// <summary>Gets whether the page mentions adjacent-posts anywhere, block or not.</summary>
+        public bool MentionsAdjacentPosts { get; }
+
+        /// <summary>Gets the rel="prev" link, or null.</summary>
+        public AdjacentLink Previous { get; }
+
+        /// <summary>Gets the rel="next" link, or null.</summary>
+        public AdjacentLink Next { get; }
+
+        /// <summary>Gets the number of links inside the adjacent-posts block.</summary>
+        public int NavLinkCount { get; }
+
+        /// <summary>Gets the permalink of every seeded post, by title.</summary>
+        public IReadOnlyDictionary<string, string> Permalinks { get; }
     }
 }

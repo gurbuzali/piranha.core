@@ -56,6 +56,9 @@ namespace Piranha.Acceptance.Drivers
         /// <summary>Action reading the previous and next post the post page model offers (parameters: postId, readerHoldsMembers; observes page as AdjacentPageResult).</summary>
         public const string AdjacentPostsOnPageAction = "AdjacentPostsOnPage";
 
+        /// <summary>Action reading the permalink of a post (parameter: postId; observes permalink, e.g. /blog/my-post).</summary>
+        public const string GetPostPermalinkAction = "GetPostPermalink";
+
         private readonly string _baseUrl;
         private readonly HttpClient _client;
         private readonly WebApiTestHost _host;
@@ -85,6 +88,7 @@ namespace Piranha.Acceptance.Drivers
         /// <param name="routingOptions">Configures the RoutingMiddleware options (e.g. UseFeedRouting); null keeps the defaults.</param>
         /// <param name="echoRoutedRequest">Whether a request routing did not answer is answered with the routed path and query as plain text.</param>
         /// <param name="callerHoldsMembersPermission">Whether the caller holds the <see cref="WebApiTestHost.MembersPermission"/> public permission.</param>
+        /// <param name="renderSitePages">Whether the host renders the RazorWeb example's compiled Razor pages for routed permalinks (turns site routing on).</param>
         /// <returns>The driver; dispose it to stop the host.</returns>
         public static HttpDriver InProcess(
             bool allowAnonymousAccess = true,
@@ -93,8 +97,10 @@ namespace Piranha.Acceptance.Drivers
             string baseAddress = WebApiTestHost.DefaultBaseAddress,
             Action<Piranha.AspNetCore.RoutingOptions> routingOptions = null,
             bool echoRoutedRequest = false,
-            bool callerHoldsMembersPermission = false) =>
-            new HttpDriver(WebApiTestHost.Start(allowAnonymousAccess, callerHasPermission, siteRouting, baseAddress, routingOptions, echoRoutedRequest, callerHoldsMembersPermission));
+            bool callerHoldsMembersPermission = false,
+            bool renderSitePages = false) =>
+            new HttpDriver(WebApiTestHost.Start(
+                allowAnonymousAccess, callerHasPermission, siteRouting, baseAddress, routingOptions, echoRoutedRequest, callerHoldsMembersPermission, renderSitePages));
 
         /// <summary>Stops the in-process host, if this driver owns one.</summary>
         public void Dispose()
@@ -248,6 +254,10 @@ namespace Piranha.Acceptance.Drivers
             {
                 var page = _host.AdjacentPostsOnPage((Guid)parameters["postId"], (bool)parameters["readerHoldsMembers"]);
                 return new Result(true, new Dictionary<string, object> { ["page"] = page });
+            }
+            if (_host != null && action == GetPostPermalinkAction)
+            {
+                return new Result(true, new Dictionary<string, object> { ["permalink"] = _host.GetPostPermalink((Guid)parameters["postId"]) });
             }
             if (_host != null && action == GetCommentCountAction)
             {
