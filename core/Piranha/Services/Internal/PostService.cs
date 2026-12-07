@@ -217,6 +217,29 @@ internal sealed class PostService : IPostService
     }
 
     /// <summary>
+    /// Gets the published posts directly before and after the specified post in its archive.
+    /// </summary>
+    /// <param name="postId">The post id</param>
+    /// <param name="hiddenPermissions">Permissions that exclude a post from the result</param>
+    /// <returns>The previous (older) and next (newer) post, null where there is none</returns>
+    public async Task<AdjacentPosts<T>> GetAdjacentAsync<T>(Guid postId, IEnumerable<string> hiddenPermissions = null) where T : PostBase
+    {
+        var adjacent = await _repo.GetAdjacent(postId, hiddenPermissions).ConfigureAwait(false);
+        var pages = new List<PageInfo>();
+        var model = new AdjacentPosts<T>();
+
+        if (adjacent.Previous.HasValue)
+        {
+            model.Previous = await GetByIdAsync<T>(adjacent.Previous.Value, pages).ConfigureAwait(false);
+        }
+        if (adjacent.Next.HasValue)
+        {
+            model.Next = await GetByIdAsync<T>(adjacent.Next.Value, pages).ConfigureAwait(false);
+        }
+        return model;
+    }
+
+    /// <summary>
     /// Gets the available posts for the specified blog.
     /// </summary>
     /// <param name="siteId">The optional site id</param>

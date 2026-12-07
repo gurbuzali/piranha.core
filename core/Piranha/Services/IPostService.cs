@@ -75,6 +75,17 @@ public interface IPostService
     Task<IEnumerable<T>> GetRelatedAsync<T>(Guid postId, int take) where T : PostBase;
 
     /// <summary>
+    /// Gets the published posts directly before and after the specified post in its archive,
+    /// ordered by published date and then id. Posts that carry any of the hidden permissions are
+    /// skipped. The result is not cached.
+    /// </summary>
+    /// <param name="postId">The post id</param>
+    /// <param name="hiddenPermissions">Permissions that exclude a post from the result</param>
+    /// <typeparam name="T">The model type</typeparam>
+    /// <returns>The previous (older) and next (newer) post, null where there is none or the post is unknown</returns>
+    Task<AdjacentPosts<T>> GetAdjacentAsync<T>(Guid postId, IEnumerable<string> hiddenPermissions = null) where T : PostBase;
+
+    /// <summary>
     /// Gets the available posts for the specified blog.
     /// </summary>
     /// <param name="siteId">The optional site id</param>
