@@ -109,7 +109,7 @@
     }
     @if (adjacent.Previous != null || adjacent.Next != null)
     {
-        <nav class="adjacent-posts container">
+        <nav class="adjacent-posts container d-flex justify-content-between mt-4 mb-4">
             @if (adjacent.Previous != null)
             {
                 <a rel="prev" href="@adjacent.Previous.Permalink">&larr; @adjacent.Previous.Title</a>
