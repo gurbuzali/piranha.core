@@ -483,6 +483,23 @@ namespace Piranha.Acceptance.Dsl
             "{id}", "{archiveId}/{slug}", "info/{id}", "info/{archiveId}/{slug}", "list/{archiveId}", "search/{archiveId}", "related/{id}"
         };
 
+        /// <summary>Seeds a published post in an archive and returns the raw body the list route answers for it.</summary>
+        /// <param name="spec">The post to seed.</param>
+        /// <returns>The response body of <c>list/{archiveId}</c>.</returns>
+        // AC-010
+        public string PostApiListRouteBody(RelatedPostSeed spec)
+        {
+            using (var host = HttpDriver.InProcess())
+            {
+                var archiveId = (Guid)host.Exec(
+                    HttpDriver.CreateArchiveAction,
+                    new Dictionary<string, object> { ["title"] = "Routes archive " + Guid.NewGuid().ToString("N") }).Observation["archiveId"];
+                SeedAccessPost(host, archiveId, spec);
+                var list = host.Fetch("/api/post/list/" + archiveId);
+                return list.Observation.TryGetValue(HttpDriver.BodyKey, out var body) ? (string)body : string.Empty;
+            }
+        }
+
         /// <summary>Seeds a published post (slug <c>route-post</c>) in an archive and requests each existing post API route for it.</summary>
         /// <param name="spec">The post to seed; it needs a slug.</param>
         /// <returns>The status each route of <see cref="PostApiRoutes"/> answered.</returns>
@@ -695,14 +712,19 @@ namespace Piranha.Acceptance.Dsl
                     if (rel.Success && rel.Groups[1].Value == "next") { next = link; }
                 }
                 var related = Regex.Match(html, "<section[^>]*class=\"[^\"]*\\brelated-posts\\b");
-                beforeRelated = !related.Success || nav.Index < related.Index;
+                beforeRelated = related.Success && nav.Index < related.Index;
             }
+            var relatedPresent = Regex.IsMatch(html, "<section[^>]*class=\"[^\"]*\\brelated-posts\\b");
 
             var slugs = ArchivePostSlugsNewestFirst().ToList();
             var at = slugs.IndexOf(postSlug);
             var expectedPrevious = at >= 0 && at + 1 < slugs.Count ? "/blog/" + slugs[at + 1] : null;
             var expectedNext = at > 0 ? "/blog/" + slugs[at - 1] : null;
-            return new PostPageAdjacentOutcome(nav.Success, previous, next, beforeRelated, expectedPrevious, expectedNext);
+            return new PostPageAdjacentOutcome(nav.Success, previous, next, beforeRelated, expectedPrevious, expectedNext)
+            {
+                RelatedPresent = relatedPresent,
+                NavLinkCount = nav.Success ? Regex.Matches(nav.Groups[1].Value, "<a\\b[^>]*href=\"[^\"]+\"").Count : 0
+            };
         }
 
         private static Dictionary<string, Guid> SeedAdjacent(HttpDriver host, AdjacentPostsSpec spec)
@@ -2863,8 +2885,14 @@ namespace Piranha.Acceptance.Dsl
         /// <summary>Gets the rel="next" link, or null.</summary>
         public AdjacentLink Next { get; }
 
-        /// <summary>Gets whether the block comes before the related-posts section (true when there is no such section).</summary>
+        /// <summary>Gets whether the block comes before the related-posts section (false when there is no such section or no block).</summary>
         public bool BeforeRelated { get; }
+
+        /// <summary>Gets whether the related-posts section is on the page.</summary>
+        public bool RelatedPresent { get; set; }
+
+        /// <summary>Gets the number of links inside the adjacent-posts block.</summary>
+        public int NavLinkCount { get; set; }
 
         /// <summary>Gets the permalink of the older neighbour in the archive order, or null.</summary>
         public string ExpectedPreviousHref { get; }

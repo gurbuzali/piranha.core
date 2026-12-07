@@ -34,7 +34,8 @@ namespace Piranha.Acceptance.Features
             Assert.False(string.IsNullOrWhiteSpace(outcome.Next.Title), "The next link shows no title");
             Assert.Equal(outcome.ExpectedPreviousHref, outcome.Previous.Href);
             Assert.Equal(outcome.ExpectedNextHref, outcome.Next.Href);
-            Assert.True(outcome.BeforeRelated, "The adjacent-posts block comes after the related-posts section");
+            Assert.True(outcome.RelatedPresent, "The post page has no related-posts section, so the order cannot be checked");
+            Assert.True(outcome.BeforeRelated, "The adjacent-posts block does not come before the related-posts section");
         }
 
         // aura-scenario: Scenario: The post page ends with previous and next links before the related posts
@@ -64,21 +65,47 @@ namespace Piranha.Acceptance.Features
             Assert.Null(page.NextTitle);
         }
 
+        // aura-scenario: Scenario: The post page ends with previous and next links before the related posts
+        [Fact]
+        public void PostPage_NewestAndOldestOnTheRunningSite_OfferNoLinkBeyondTheEnds()
+        {
+            var slugs = _dsl.ArchivePostSlugsNewestFirst();
+            Assert.True(slugs.Count >= 2, "The archive needs at least two posts");
+
+            var newest = _dsl.PostPageAdjacentLinks(slugs[0]);
+            var oldest = _dsl.PostPageAdjacentLinks(slugs[slugs.Count - 1]);
+
+            Assert.Null(newest.Next);
+            Assert.NotNull(newest.Previous);
+            Assert.Null(oldest.Previous);
+            Assert.NotNull(oldest.Next);
+            foreach (var outcome in new[] { newest, oldest })
+            {
+                // A nav is only rendered when it holds a link, never an empty one.
+                Assert.True(outcome.NavPresent == (outcome.Previous != null || outcome.Next != null), "The adjacent-posts block is rendered empty or missing its links");
+                if (outcome.NavPresent)
+                {
+                    Assert.True(outcome.NavLinkCount >= 1, "The adjacent-posts block holds no link");
+                }
+            }
+        }
+
         // aura-scenario: Scenario: The post page never links to a draft, a future post or a post the reader may not see
         [Fact]
         public void PostPage_DraftAndFutureDatedPosts_AreNeverLinked()
         {
             var spec = new AdjacentPostsSpec(
-                RelatedPostSeed.Published("Middle", Jan(5), "News"),
+                RelatedPostSeed.Published("Newest", Jan(9), "News"),
                 RelatedPostSeed.Published("Older", Jan(1), "News"),
-                RelatedPostSeed.Published("Newer", Jan(9), "News"),
+                RelatedPostSeed.Published("Middle", Jan(5), "News"),
                 RelatedPostSeed.Draft("Draft", "News"),
                 RelatedPostSeed.FutureDated("Future", "News"));
 
             var page = _dsl.AdjacentLinksOnPage(spec);
 
-            Assert.Equal("Older", page.PreviousTitle);
-            Assert.Equal("Newer", page.NextTitle);
+            // The subject is the newest published post: the future post would be its next if unfiltered.
+            Assert.Equal("Middle", page.PreviousTitle);
+            Assert.Null(page.NextTitle);
         }
 
         // aura-scenario: Scenario: The post page never links to a draft, a future post or a post the reader may not see

@@ -44,17 +44,24 @@ namespace Piranha.Acceptance.Features
         public void Adjacent_DraftUndatedAndFuturePosts_AreSkipped()
         {
             var spec = new AdjacentPostsSpec(
+                RelatedPostSeed.Published("10 Jan", Jan(10), "News"),
                 RelatedPostSeed.Published("1 Jan", Jan(1), "News"),
-                RelatedPostSeed.Published("20 Jan", Jan(20), "News"),
+                RelatedPostSeed.Published("5 Jan", Jan(5), "News"),
                 RelatedPostSeed.Draft("Draft", "News"),
                 RelatedPostSeed.Draft("Undated", "News"),
                 RelatedPostSeed.FutureDated("Future", "News"));
 
-            var outcome = _dsl.AdjacentPosts(spec);
+            var subject = _dsl.AdjacentPosts(spec);
+            var oldest = _dsl.AdjacentPosts(spec, "1 Jan");
 
-            Assert.Equal(200, outcome.Status);
-            Assert.Null(outcome.PreviousTitle);
-            Assert.Equal("20 Jan", outcome.NextTitle);
+            // The subject is the newest published post: the future post would be its next if unfiltered.
+            Assert.Equal(200, subject.Status);
+            Assert.Equal("5 Jan", subject.PreviousTitle);
+            Assert.Null(subject.NextTitle);
+            // The oldest published post: a draft / undated post (no publish date) must not become its previous.
+            Assert.Equal(200, oldest.Status);
+            Assert.Null(oldest.PreviousTitle);
+            Assert.Equal("5 Jan", oldest.NextTitle);
         }
 
         // aura-scenario: Scenario: Drafts, undated posts and future-dated posts are never a neighbour

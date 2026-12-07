@@ -77,6 +77,7 @@ namespace Piranha.Acceptance.Features
             var (status, _) = _dsl.AdjacentPostsStatusForCaller(anonymousAllowed: false, callerHasPermission: false);
 
             Assert.Equal(401, status);
+            Assert.Equal(_dsl.PostListStatusForCaller(anonymousAllowed: false, callerHasPermission: false).Status, status);
         }
 
         // aura-scenario: Scenario: The endpoint applies the access check of the post list endpoint
@@ -87,6 +88,7 @@ namespace Piranha.Acceptance.Features
 
             Assert.Equal(200, status);
             Assert.Equal(2, neighbours);
+            Assert.Equal(_dsl.PostListStatusForCaller(anonymousAllowed: false, callerHasPermission: true).Status, status);
         }
 
         // aura-scenario: Scenario: Existing api/post routes answer as before
@@ -99,6 +101,14 @@ namespace Piranha.Acceptance.Features
             foreach (var route in AcceptanceDsl.PostApiRoutes)
             {
                 Assert.True(statuses[route] == 200, "api/post/" + route + " answered " + statuses[route]);
+            }
+
+            var body = _dsl.PostApiListRouteBody(RelatedPostSeed.Published("Route post", Past, "Access").WithSlug("adjacent-route-post"));
+            Assert.False(string.IsNullOrWhiteSpace(body), "The list route answered an empty body");
+            using (var doc = System.Text.Json.JsonDocument.Parse(body))
+            {
+                Assert.Equal(System.Text.Json.JsonValueKind.Array, doc.RootElement.ValueKind);
+                Assert.True(doc.RootElement.GetArrayLength() >= 1, "The list route listed no post");
             }
         }
     }
