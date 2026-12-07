@@ -134,6 +134,7 @@ namespace Piranha.Acceptance.Drivers
         /// <param name="baseAddress">The scheme and host requests are made to, e.g. https://example.org.</param>
         /// <param name="routingOptions">Configures the RoutingMiddleware options (e.g. UseFeedRouting); null keeps the defaults.</param>
         /// <param name="echoRoutedRequest">Whether a request the routing middleware did not answer is answered with the routed path and query as plain text (e.g. /post?id=..), so the route chosen is observable; needs <paramref name="siteRouting"/>.</param>
+        /// <param name="callerHasMembersPermission">Whether the calling user holds <see cref="MembersPermission"/>.</param>
         /// <returns>The running host; dispose it to release it.</returns>
         public static WebApiTestHost Start(
             bool allowAnonymousAccess = true,
@@ -141,12 +142,13 @@ namespace Piranha.Acceptance.Drivers
             bool siteRouting = false,
             string baseAddress = DefaultBaseAddress,
             Action<RoutingOptions> routingOptions = null,
-            bool echoRoutedRequest = false)
+            bool echoRoutedRequest = false,
+            bool callerHasMembersPermission = false)
         {
             HostLock.Wait();
             try
             {
-                var caller = new Caller { HasPermission = callerHasPermission };
+                var caller = new Caller { HasPermission = callerHasPermission, HasMembers = callerHasMembersPermission };
                 var builder = new WebHostBuilder()
                     .ConfigureLogging(l => l.ClearProviders())
                     .ConfigureServices(services =>
@@ -650,6 +652,8 @@ namespace Piranha.Acceptance.Drivers
         private sealed class Caller
         {
             public bool HasPermission { get; set; }
+
+            public bool HasMembers { get; set; }
         }
 
         private sealed class CallerAuthHandler : AuthenticationHandler<AuthenticationSchemeOptions>
@@ -675,6 +679,10 @@ namespace Piranha.Acceptance.Drivers
                 if (_caller.HasPermission)
                 {
                     identity.AddClaim(new Claim(Permissions.Posts, Permissions.Posts));
+                }
+                if (_caller.HasMembers)
+                {
+                    identity.AddClaim(new Claim(MembersPermission, MembersPermission));
                 }
                 var ticket = new AuthenticationTicket(new ClaimsPrincipal(identity), Scheme);
                 return Task.FromResult(AuthenticateResult.Success(ticket));

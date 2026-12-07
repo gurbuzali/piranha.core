@@ -359,6 +359,69 @@ namespace Piranha.Acceptance.Dsl
         }
 
         /// <summary>
+        /// Seeds the posts of the spec, then asks the adjacent posts endpoint for the neighbours of every seeded post as a caller who
+        /// may or may not hold the permission that restricted posts carry.
+        /// </summary>
+        /// <param name="spec">The posts to seed; titles must be unique within the spec.</param>
+        /// <param name="callerHasPermission">Whether the caller holds <see cref="WebApiTestHost.MembersPermission"/>.</param>
+        /// <returns>The answer of the endpoint for each seeded post, by title.</returns>
+        // AC-006
+        public AdjacentPostsOutcome AdjacentPostsAsCaller(AdjacentPostsSpec spec, bool callerHasPermission)
+        {
+            using (var host = HttpDriver.InProcess(callerHasMembersPermission: callerHasPermission))
+            {
+                var ids = SeedArchivePosts(host, spec.Posts, spec.WithBlocks);
+                var answers = new Dictionary<string, AdjacentAnswer>();
+                for (var i = 0; i < spec.Posts.Count; i++)
+                {
+                    answers[spec.Posts[i].Title] = FetchAdjacent(host, ids[i]);
+                }
+                return new AdjacentPostsOutcome(answers);
+            }
+        }
+
+        /// <summary>
+        /// Seeds a published control post and the given post (or none), then asks the adjacent posts endpoint about both.
+        /// </summary>
+        /// <param name="post">The post the endpoint is asked about, or null for an id no post has.</param>
+        /// <returns>The status for the given post and for the visible control post.</returns>
+        // AC-008
+        public (int Target, int Control) AdjacentPostsStatusForPost(RelatedPostSeed post)
+        {
+            using (var host = HttpDriver.InProcess())
+            {
+                var archiveId = (Guid)host.Exec(
+                    HttpDriver.CreateArchiveAction,
+                    new Dictionary<string, object> { ["title"] = "Access archive " + Guid.NewGuid().ToString("N") }).Observation["archiveId"];
+                var controlId = SeedAccessPost(host, archiveId, RelatedPostSeed.Published("Control post", new DateTime(2001, 1, 1), "Access"));
+                var targetId = post == null ? Guid.NewGuid() : SeedAccessPost(host, archiveId, post);
+                return (
+                    FetchAdjacent(host, targetId).Status,
+                    FetchAdjacent(host, controlId).Status);
+            }
+        }
+
+        /// <summary>
+        /// Seeds a published post, then asks the adjacent posts endpoint and the post list endpoint as a caller under the given access configuration.
+        /// </summary>
+        /// <param name="anonymousAllowed">Whether the Web API allows anonymous access.</param>
+        /// <param name="callerHasPermission">Whether the caller holds the post API permission.</param>
+        /// <returns>The status of the adjacent posts endpoint and of <c>list/</c>.</returns>
+        // AC-009
+        public (int Adjacent, int List) AdjacentPostsStatusForCaller(bool anonymousAllowed, bool callerHasPermission)
+        {
+            using (var host = HttpDriver.InProcess(anonymousAllowed, callerHasPermission))
+            {
+                var archiveId = (Guid)host.Exec(
+                    HttpDriver.CreateArchiveAction,
+                    new Dictionary<string, object> { ["title"] = "Access archive " + Guid.NewGuid().ToString("N") }).Observation["archiveId"];
+                var postId = SeedAccessPost(host, archiveId, RelatedPostSeed.Published("Visible post", new DateTime(2001, 1, 1), "Access"));
+                var list = host.Fetch("/api/post/list/" + archiveId);
+                return (FetchAdjacent(host, postId).Status, (int)list.Observation[HttpDriver.StatusKey]);
+            }
+        }
+
+        /// <summary>
         /// Seeds the posts of the spec, then searches the spec's first archive through the search endpoint.
         /// </summary>
         /// <param name="archive">The posts to seed; the first archive is the one searched.</param>
@@ -952,7 +1015,8 @@ namespace Piranha.Acceptance.Dsl
                         ["published"] = post.PublishedAt,
                         ["blockText"] = withBlocks ? "Some text in a content block" : null,
                         ["category"] = post.Category,
-                        ["tags"] = post.Tags.Count == 0 ? null : post.Tags.ToArray()
+                        ["tags"] = post.Tags.Count == 0 ? null : post.Tags.ToArray(),
+                        ["permission"] = post.Permission
                     });
                 postIds.Add((Guid)created.Observation["postId"]);
             }
