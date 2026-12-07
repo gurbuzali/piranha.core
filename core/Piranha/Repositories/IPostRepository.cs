@@ -61,6 +61,19 @@ public interface IPostRepository
     Task<IEnumerable<Guid>> GetRelated(Guid postId, int take);
 
     /// <summary>
+    /// Gets the ids of the published posts directly before and after the specified post
+    /// in its archive. Candidates are posts of the same archive with a published date that
+    /// is set and not in the future; they are ordered by published date, then id, so posts
+    /// with the same published date are each visited once in both directions. Posts that
+    /// carry any of the hidden permissions are skipped. An unknown, unpublished or future-dated
+    /// post gives an empty result. Each side is one single-row query; the archive is never loaded.
+    /// </summary>
+    /// <param name="postId">The post id</param>
+    /// <param name="hiddenPermissions">Permissions that exclude a post from the result</param>
+    /// <returns>The ids of the previous (older) and next (newer) post, null where there is none</returns>
+    Task<AdjacentPosts<Guid?>> GetAdjacent(Guid postId, IEnumerable<string> hiddenPermissions = null);
+
+    /// <summary>
     /// Gets the available posts for the specified site.
     /// </summary>
     /// <param name="siteId">The site id</param>
