@@ -5,6 +5,7 @@
     var hasImage = Model.Data.PrimaryImage.HasValue;
     var archive = await WebApp.Api.Pages.GetByIdAsync(Model.Data.BlogId);
     var related = await WebApp.Api.Posts.GetRelatedAsync<Piranha.Models.PostInfo>(Model.Data.Id, 3);
+    var adjacent = await Model.GetAdjacentPostsAsync();
 }
 @section head {
     @WebApp.MetaTags(Model.Data)
@@ -105,6 +106,19 @@
             }
             @Html.DisplayFor(m => m.Comments)
         </div>
+    }
+    @if (adjacent.Previous != null || adjacent.Next != null)
+    {
+        <nav class="adjacent-posts container d-flex justify-content-between mt-4 mb-4">
+            @if (adjacent.Previous != null)
+            {
+                <a rel="prev" href="@adjacent.Previous.Permalink">&larr; @adjacent.Previous.Title</a>
+            }
+            @if (adjacent.Next != null)
+            {
+                <a rel="next" href="@adjacent.Next.Permalink">@adjacent.Next.Title &rarr;</a>
+            }
+        </nav>
     }
     @if (related.Any())
     {

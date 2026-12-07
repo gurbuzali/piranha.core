@@ -50,6 +50,30 @@ namespace Piranha.Acceptance.Drivers
     {
     }
 
+    /// <summary>What <c>SinglePost&lt;AcceptancePost&gt;.GetAdjacentPostsAsync</c> returned for a post.</summary>
+    public sealed class AdjacentPageResult
+    {
+        /// <summary>Creates a result.</summary>
+        /// <param name="methodExists">Whether the page model has the method.</param>
+        /// <param name="previousTitle">The title of the previous post, or null.</param>
+        /// <param name="nextTitle">The title of the next post, or null.</param>
+        public AdjacentPageResult(bool methodExists, string previousTitle, string nextTitle)
+        {
+            MethodExists = methodExists;
+            PreviousTitle = previousTitle;
+            NextTitle = nextTitle;
+        }
+
+        /// <summary>Gets whether the page model has the method.</summary>
+        public bool MethodExists { get; }
+
+        /// <summary>Gets the title of the previous post, or null.</summary>
+        public string PreviousTitle { get; }
+
+        /// <summary>Gets the title of the next post, or null.</summary>
+        public string NextTitle { get; }
+    }
+
     /// <summary>What the post page model did for a comment submit and the page views after it.</summary>
     public sealed class PageCommentResult
     {
@@ -134,6 +158,7 @@ namespace Piranha.Acceptance.Drivers
         /// <param name="baseAddress">The scheme and host requests are made to, e.g. https://example.org.</param>
         /// <param name="routingOptions">Configures the RoutingMiddleware options (e.g. UseFeedRouting); null keeps the defaults.</param>
         /// <param name="echoRoutedRequest">Whether a request the routing middleware did not answer is answered with the routed path and query as plain text (e.g. /post?id=..), so the route chosen is observable; needs <paramref name="siteRouting"/>.</param>
+        /// <param name="callerHasMembersPermission">Whether the calling user holds <see cref="MembersPermission"/>.</param>
         /// <returns>The running host; dispose it to release it.</returns>
         public static WebApiTestHost Start(
             bool allowAnonymousAccess = true,
@@ -141,12 +166,13 @@ namespace Piranha.Acceptance.Drivers
             bool siteRouting = false,
             string baseAddress = DefaultBaseAddress,
             Action<RoutingOptions> routingOptions = null,
-            bool echoRoutedRequest = false)
+            bool echoRoutedRequest = false,
+            bool callerHasMembersPermission = false)
         {
             HostLock.Wait();
             try
             {
-                var caller = new Caller { HasPermission = callerHasPermission };
+                var caller = new Caller { HasPermission = callerHasPermission, HasMembers = callerHasMembersPermission };
                 var builder = new WebHostBuilder()
                     .ConfigureLogging(l => l.ClearProviders())
                     .ConfigureServices(services =>
@@ -490,6 +516,53 @@ namespace Piranha.Acceptance.Drivers
             return new PageCommentResult(status, GetStoredComments(postId).Count, held[0], held[1]);
         }
 
+        /// <summary>
+        /// Drives the real <c>SinglePost&lt;AcceptancePost&gt;</c> page model over the host's services: the post is loaded through <c>OnGet</c>,
+        /// then <c>GetAdjacentPostsAsync</c> is called for a reader with or without the members permission. The method is found by
+        /// reflection so a page model that does not have it yet is reported instead of failing to compile.
+        /// </summary>
+        /// <param name="postId">The id of the post the page shows.</param>
+        /// <param name="callerHasPermission">Whether the reader holds <see cref="MembersPermission"/>.</param>
+        /// <returns>Whether the method exists and the titles of the neighbours it returned.</returns>
+        public AdjacentPageResult AdjacentPostsOnPage(Guid postId, bool callerHasPermission)
+        {
+            using (var scope = _server.Services.CreateScope())
+            {
+                var services = scope.ServiceProvider;
+                var identity = new ClaimsIdentity("AcceptanceReader");
+                identity.AddClaim(new Claim(ClaimTypes.Name, "acceptance-reader"));
+                if (callerHasPermission)
+                {
+                    identity.AddClaim(new Claim(MembersPermission, MembersPermission));
+                }
+                var context = new DefaultHttpContext { RequestServices = services, User = new ClaimsPrincipal(identity) };
+                var model = new SinglePost<AcceptancePost>(
+                    services.GetRequiredService<IApi>(),
+                    services.GetRequiredService<IModelLoader>())
+                {
+                    PageContext = new PageContext { HttpContext = context }
+                };
+                model.OnGet(postId).GetAwaiter().GetResult();
+
+                var method = model.GetType().GetMethod("GetAdjacentPostsAsync", Type.EmptyTypes);
+                if (method == null)
+                {
+                    return new AdjacentPageResult(false, null, null);
+                }
+                var task = (Task)method.Invoke(model, null);
+                task.GetAwaiter().GetResult();
+                var adjacent = task.GetType().GetProperty("Result").GetValue(task);
+
+                string TitleOf(string side)
+                {
+                    var entry = adjacent?.GetType().GetProperty(side)?.GetValue(adjacent);
+                    return (string)entry?.GetType().GetProperty("Title")?.GetValue(entry);
+                }
+
+                return new AdjacentPageResult(true, TitleOf("Previous"), TitleOf("Next"));
+            }
+        }
+
         private static SinglePostWithComments<AcceptancePost> CreatePageModel(IServiceProvider services, ITempDataDictionary tempData, string remoteIpAddress, string userAgent)
         {
             var context = new DefaultHttpContext { RequestServices = services };
@@ -650,6 +723,8 @@ namespace Piranha.Acceptance.Drivers
         private sealed class Caller
         {
             public bool HasPermission { get; set; }
+
+            public bool HasMembers { get; set; }
         }
 
         private sealed class CallerAuthHandler : AuthenticationHandler<AuthenticationSchemeOptions>
@@ -675,6 +750,10 @@ namespace Piranha.Acceptance.Drivers
                 if (_caller.HasPermission)
                 {
                     identity.AddClaim(new Claim(Permissions.Posts, Permissions.Posts));
+                }
+                if (_caller.HasMembers)
+                {
+                    identity.AddClaim(new Claim(MembersPermission, MembersPermission));
                 }
                 var ticket = new AuthenticationTicket(new ClaimsPrincipal(identity), Scheme);
                 return Task.FromResult(AuthenticateResult.Success(ticket));

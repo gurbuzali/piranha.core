@@ -1231,6 +1231,274 @@ public class PostTests : BaseTestsAsync
         }
     }
 
+    private Task<Piranha.Models.AdjacentPosts<Guid?>> GetAdjacentIds(Guid postId, IEnumerable<string> hidden = null)
+    {
+        var repo = new Piranha.Repositories.PostRepository(GetDb(),
+            new Piranha.Services.ContentServiceFactory(new Piranha.Services.ContentFactory(_services)));
+        return repo.GetAdjacent(postId, hidden);
+    }
+
+    [Fact]
+    public async Task GetAdjacentReturnsTheNearestPublishedPostOnEachSide()
+    {
+        await WithRelatedArchives(async (api, a, b) =>
+        {
+            var p0 = await SaveSearchPost(api, a, "P0", Day0);
+            var p1 = await SaveSearchPost(api, a, "P1", Day0.AddDays(1));
+            var p2 = await SaveSearchPost(api, a, "P2", Day0.AddDays(2));
+            var p3 = await SaveSearchPost(api, a, "P3", Day0.AddDays(3));
+            var p4 = await SaveSearchPost(api, a, "P4", Day0.AddDays(4));
+
+            var middle = await GetAdjacentIds(p2);
+
+            Assert.Equal(p1, middle.Previous);
+            Assert.Equal(p3, middle.Next);
+        });
+    }
+
+    [Fact]
+    public async Task GetAdjacentOfTheOldestHasNoPreviousAndOfTheNewestNoNext()
+    {
+        await WithRelatedArchives(async (api, a, b) =>
+        {
+            var oldest = await SaveSearchPost(api, a, "Oldest", Day0);
+            var middle = await SaveSearchPost(api, a, "Middle", Day0.AddDays(1));
+            var newest = await SaveSearchPost(api, a, "Newest", Day0.AddDays(2));
+
+            var first = await GetAdjacentIds(oldest);
+            var last = await GetAdjacentIds(newest);
+
+            Assert.Null(first.Previous);
+            Assert.Equal(middle, first.Next);
+            Assert.Equal(middle, last.Previous);
+            Assert.Null(last.Next);
+        });
+    }
+
+    [Fact]
+    public async Task GetAdjacentOfAPostAloneInItsArchiveHasNeither()
+    {
+        await WithRelatedArchives(async (api, a, b) =>
+        {
+            var only = await SaveSearchPost(api, a, "Only", Day0);
+            await SaveSearchPost(api, b, "Elsewhere", Day0.AddDays(1));
+
+            var result = await GetAdjacentIds(only);
+
+            Assert.NotNull(result);
+            Assert.Null(result.Previous);
+            Assert.Null(result.Next);
+        });
+    }
+
+    [Fact]
+    public async Task GetAdjacentSkipsDraftsUndatedAndFuturePosts()
+    {
+        await WithRelatedArchives(async (api, a, b) =>
+        {
+            var early = await SaveSearchPost(api, a, "Early", Day0);
+            await SaveSearchPost(api, a, "Draft between", null);
+            await SaveSearchPost(api, a, "Future between", DateTime.Now.AddDays(30));
+            var late = await SaveSearchPost(api, a, "Late", Day0.AddDays(10));
+            await SaveSearchPost(api, a, "Future after", DateTime.Now.AddDays(60));
+
+            var forEarly = await GetAdjacentIds(early);
+            var forLate = await GetAdjacentIds(late);
+
+            Assert.Null(forEarly.Previous);
+            Assert.Equal(late, forEarly.Next);
+            Assert.Equal(early, forLate.Previous);
+            Assert.Null(forLate.Next);
+        });
+    }
+
+    [Fact]
+    public async Task GetAdjacentIgnoresPostsOfOtherArchives()
+    {
+        await WithRelatedArchives(async (api, a, b) =>
+        {
+            var early = await SaveSearchPost(api, a, "Early", Day0);
+            var late = await SaveSearchPost(api, a, "Late", Day0.AddDays(10));
+            await SaveSearchPost(api, b, "Other archive between", Day0.AddDays(5));
+
+            var result = await GetAdjacentIds(early);
+
+            Assert.Equal(late, result.Next);
+            Assert.Null(result.Previous);
+        });
+    }
+
+    [Fact]
+    public async Task GetAdjacentWalksPostsWithTheSamePublishDateOnceEachInBothDirections()
+    {
+        await WithRelatedArchives(async (api, a, b) =>
+        {
+            var ids = new List<Guid>();
+            foreach (var title in new[] { "Same A", "Same B", "Same C" })
+            {
+                ids.Add(await SaveSearchPost(api, a, title, Day0));
+            }
+            var ordered = ids.OrderBy(id => id.ToString()).ToList();
+
+            // Find the start of the walk: the only post without a previous
+            Guid? start = null;
+            foreach (var id in ids)
+            {
+                if ((await GetAdjacentIds(id)).Previous == null)
+                {
+                    Assert.Null(start);
+                    start = id;
+                }
+            }
+            Assert.NotNull(start);
+
+            var forward = new List<Guid>();
+            for (Guid? current = start; current != null && forward.Count <= ids.Count; current = (await GetAdjacentIds(current.Value)).Next)
+            {
+                forward.Add(current.Value);
+            }
+            Assert.Equal(3, forward.Count);
+            Assert.Equal(ids.OrderBy(id => id), forward.OrderBy(id => id));
+
+            var backward = new List<Guid>();
+            for (Guid? current = forward.Last(); current != null && backward.Count <= ids.Count; current = (await GetAdjacentIds(current.Value)).Previous)
+            {
+                backward.Add(current.Value);
+            }
+            Assert.Equal(forward.AsEnumerable().Reverse(), backward);
+        });
+    }
+
+    [Fact]
+    public async Task GetAdjacentSkipsAPostWithAHiddenPermissionToTheNextVisibleOne()
+    {
+        await WithRelatedArchives(async (api, a, b) =>
+        {
+            var first = await SaveSearchPost(api, a, "First", Day0);
+            var restricted = await SaveSearchPost(api, a, "Restricted", Day0.AddDays(1), permissions: new[] { "Members" });
+            var third = await SaveSearchPost(api, a, "Third", Day0.AddDays(2));
+
+            var hidden = await GetAdjacentIds(first, new[] { "Members" });
+            var visible = await GetAdjacentIds(first, new string[0]);
+            var unfiltered = await GetAdjacentIds(first);
+
+            Assert.Equal(third, hidden.Next);
+            Assert.Equal(restricted, visible.Next);
+            Assert.Equal(restricted, unfiltered.Next);
+            Assert.Equal(first, (await GetAdjacentIds(third, new[] { "Members" })).Previous);
+        });
+    }
+
+    [Fact]
+    public async Task GetAdjacentOfAnUnknownDraftOrFuturePostIsEmpty()
+    {
+        await WithRelatedArchives(async (api, a, b) =>
+        {
+            await SaveSearchPost(api, a, "Visible", Day0);
+            var draft = await SaveSearchPost(api, a, "Draft", null);
+            var future = await SaveSearchPost(api, a, "Future", DateTime.Now.AddDays(30));
+
+            foreach (var id in new[] { Guid.NewGuid(), draft, future })
+            {
+                var result = await GetAdjacentIds(id);
+
+                Assert.NotNull(result);
+                Assert.Null(result.Previous);
+                Assert.Null(result.Next);
+            }
+        });
+    }
+
+    [Fact]
+    public async Task GetAdjacentAsyncReturnsPostInfoWithoutBlocksForBothNeighbours()
+    {
+        await WithRelatedArchives(async (api, a, b) =>
+        {
+            var before = await SaveSearchPost(api, a, "Before", Day0);
+            var subject = await SaveSearchPost(api, a, "Subject", Day0.AddDays(1));
+            var after = await SaveSearchPost(api, a, "After", Day0.AddDays(2));
+            foreach (var id in new[] { before, after })
+            {
+                var full = await api.Posts.GetByIdAsync<MyPost>(id);
+                full.Blocks.Add(new Extend.Blocks.TextBlock { Body = "Block " + id });
+                await api.Posts.SaveAsync(full);
+            }
+
+            var adjacent = await api.Posts.GetAdjacentAsync<Models.PostInfo>(subject);
+
+            Assert.NotNull(adjacent);
+            Assert.IsType<Models.PostInfo>(adjacent.Previous);
+            Assert.IsType<Models.PostInfo>(adjacent.Next);
+            Assert.Equal(before, adjacent.Previous.Id);
+            Assert.Equal(after, adjacent.Next.Id);
+            Assert.Equal("Before", adjacent.Previous.Title);
+            Assert.Empty(adjacent.Previous.Blocks);
+            Assert.Empty(adjacent.Next.Blocks);
+        });
+    }
+
+    [Fact]
+    public async Task GetAdjacentAsyncReturnsNullWhereThereIsNoNeighbour()
+    {
+        await WithRelatedArchives(async (api, a, b) =>
+        {
+            var only = await SaveSearchPost(api, a, "Only", Day0);
+
+            var adjacent = await api.Posts.GetAdjacentAsync<Models.PostInfo>(only);
+
+            Assert.NotNull(adjacent);
+            Assert.Null(adjacent.Previous);
+            Assert.Null(adjacent.Next);
+        });
+    }
+
+    [Fact]
+    public async Task GetAdjacentAsyncPassesTheHiddenPermissionsToTheRepository()
+    {
+        await WithRelatedArchives(async (api, a, b) =>
+        {
+            var first = await SaveSearchPost(api, a, "First", Day0);
+            var restricted = await SaveSearchPost(api, a, "Restricted", Day0.AddDays(1), permissions: new[] { "Members" });
+            var third = await SaveSearchPost(api, a, "Third", Day0.AddDays(2));
+
+            var hidden = await api.Posts.GetAdjacentAsync<Models.PostInfo>(first, new[] { "Members" });
+            var visible = await api.Posts.GetAdjacentAsync<Models.PostInfo>(first);
+
+            Assert.Equal(third, hidden.Next.Id);
+            Assert.Equal(restricted, visible.Next.Id);
+        });
+    }
+
+    [Fact]
+    public async Task GetAdjacentAsyncOfAnUnknownPostIsEmpty()
+    {
+        using (var api = CreateApi())
+        {
+            var adjacent = await api.Posts.GetAdjacentAsync<Models.PostInfo>(Guid.NewGuid());
+
+            Assert.NotNull(adjacent);
+            Assert.Null(adjacent.Previous);
+            Assert.Null(adjacent.Next);
+        }
+    }
+
+    [Fact]
+    public async Task GetAdjacentAsyncIsNotCachedSoANewPostShowsUpAtOnce()
+    {
+        await WithRelatedArchives(async (api, a, b) =>
+        {
+            var early = await SaveSearchPost(api, a, "Early", Day0);
+            var late = await SaveSearchPost(api, a, "Late", Day0.AddDays(10));
+
+            var first = await api.Posts.GetAdjacentAsync<Models.PostInfo>(early);
+            var between = await SaveSearchPost(api, a, "Between", Day0.AddDays(5));
+            var second = await api.Posts.GetAdjacentAsync<Models.PostInfo>(early);
+
+            Assert.Equal(late, first.Next.Id);
+            Assert.Equal(between, second.Next.Id);
+        });
+    }
+
     private Task<Piranha.Models.PostSearchResult<Guid>> SearchIds(Guid archiveId, string text,
         int index = 0, int pageSize = 10, IEnumerable<string> hidden = null)
     {

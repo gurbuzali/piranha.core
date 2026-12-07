@@ -44,6 +44,9 @@ namespace Piranha.Acceptance.Drivers
         /// <summary>Action submitting a comment through the post page model, then viewing the page twice (parameters: postId, author, email, body, optional remoteIpAddress, userAgent; observes page as PageCommentResult).</summary>
         public const string SubmitPageCommentAction = "SubmitPageComment";
 
+        /// <summary>Action running the post page model's adjacent posts method (parameters: postId; optional callerHasPermission; observes page as AdjacentPageResult).</summary>
+        public const string AdjacentPostsOnPageAction = "AdjacentPostsOnPage";
+
         /// <summary>Action reading a post's CommentCount (parameter: postId; observes commentCount).</summary>
         public const string GetCommentCountAction = "GetCommentCount";
 
@@ -81,6 +84,7 @@ namespace Piranha.Acceptance.Drivers
         /// <param name="baseAddress">The scheme and host requests are made to, e.g. https://example.org.</param>
         /// <param name="routingOptions">Configures the RoutingMiddleware options (e.g. UseFeedRouting); null keeps the defaults.</param>
         /// <param name="echoRoutedRequest">Whether a request routing did not answer is answered with the routed path and query as plain text.</param>
+        /// <param name="callerHasMembersPermission">Whether the calling user holds the acceptance members permission.</param>
         /// <returns>The driver; dispose it to stop the host.</returns>
         public static HttpDriver InProcess(
             bool allowAnonymousAccess = true,
@@ -88,8 +92,9 @@ namespace Piranha.Acceptance.Drivers
             bool siteRouting = false,
             string baseAddress = WebApiTestHost.DefaultBaseAddress,
             Action<Piranha.AspNetCore.RoutingOptions> routingOptions = null,
-            bool echoRoutedRequest = false) =>
-            new HttpDriver(WebApiTestHost.Start(allowAnonymousAccess, callerHasPermission, siteRouting, baseAddress, routingOptions, echoRoutedRequest));
+            bool echoRoutedRequest = false,
+            bool callerHasMembersPermission = false) =>
+            new HttpDriver(WebApiTestHost.Start(allowAnonymousAccess, callerHasPermission, siteRouting, baseAddress, routingOptions, echoRoutedRequest, callerHasMembersPermission));
 
         /// <summary>Stops the in-process host, if this driver owns one.</summary>
         public void Dispose()
@@ -237,6 +242,11 @@ namespace Piranha.Acceptance.Drivers
                     (string)parameters["body"],
                     Optional<string>(parameters, "remoteIpAddress"),
                     Optional<string>(parameters, "userAgent"));
+                return new Result(true, new Dictionary<string, object> { ["page"] = page });
+            }
+            if (_host != null && action == AdjacentPostsOnPageAction)
+            {
+                var page = _host.AdjacentPostsOnPage((Guid)parameters["postId"], parameters.TryGetValue("callerHasPermission", out var held) && (bool)held);
                 return new Result(true, new Dictionary<string, object> { ["page"] = page });
             }
             if (_host != null && action == GetCommentCountAction)
