@@ -509,6 +509,264 @@ namespace Piranha.Acceptance.Dsl
             }
         }
 
+        /// <summary>
+        /// Seeds the posts of the spec, then asks the adjacent posts endpoint for the spec's subject (or the post titled <paramref name="ofTitle"/>).
+        /// </summary>
+        /// <param name="spec">The posts to seed.</param>
+        /// <param name="ofTitle">The title of the post to ask about; null asks about the subject.</param>
+        /// <returns>The status and the previous and next post as returned.</returns>
+        // AC-001
+        // AC-002
+        // AC-003
+        // AC-005
+        // AC-007
+        public AdjacentPostsOutcome AdjacentPosts(AdjacentPostsSpec spec, string ofTitle = null)
+        {
+            using (var host = HttpDriver.InProcess())
+            {
+                var ids = SeedAdjacent(host, spec);
+                return FetchAdjacent(host, ids[ofTitle ?? spec.Subject.Title]);
+            }
+        }
+
+        /// <summary>
+        /// Seeds the posts of the spec, finds the post that has no previous and the one that has no next, then walks from the
+        /// first through each next neighbour and from the last through each previous neighbour, never visiting a post twice.
+        /// Both walks run on the same seeded posts.
+        /// </summary>
+        /// <param name="spec">The posts to seed.</param>
+        /// <returns>The titles visited going forward from the post without a previous, and going backward from the post without a next.</returns>
+        // AC-004
+        public (IReadOnlyList<string> Forward, IReadOnlyList<string> Backward) AdjacentPostsWalks(AdjacentPostsSpec spec)
+        {
+            using (var host = HttpDriver.InProcess())
+            {
+                var ids = SeedAdjacent(host, spec);
+                var outcomes = ids.ToDictionary(pair => pair.Key, pair => FetchAdjacent(host, pair.Value));
+                IReadOnlyList<string> Walk(string start, bool forward)
+                {
+                    var visited = new List<string> { start };
+                    while (visited.Count <= ids.Count + 1)
+                    {
+                        var title = forward ? outcomes[visited[visited.Count - 1]].NextTitle : outcomes[visited[visited.Count - 1]].PreviousTitle;
+                        if (title == null || !ids.ContainsKey(title))
+                        {
+                            break;
+                        }
+                        visited.Add(title);
+                    }
+                    return visited;
+                }
+                var first = outcomes.Where(o => o.Value.PreviousTitle == null).Select(o => o.Key).FirstOrDefault();
+                var last = outcomes.Where(o => o.Value.NextTitle == null).Select(o => o.Key).FirstOrDefault();
+                if (first == null || last == null)
+                {
+                    // Every post has both neighbours (or the endpoint is missing): report no walk.
+                    return (new string[0], new string[0]);
+                }
+                return (Walk(first, true), Walk(last, false));
+            }
+        }
+
+        /// <summary>
+        /// Seeds the posts of the spec, then asks the adjacent posts endpoint about the subject as a caller who holds the
+        /// <see cref="WebApiTestHost.MembersPermission"/> public permission or not.
+        /// </summary>
+        /// <param name="spec">The posts to seed.</param>
+        /// <param name="callerHasPermission">Whether the caller holds the members permission.</param>
+        /// <returns>The status and the previous and next post as returned.</returns>
+        // AC-006
+        public AdjacentPostsOutcome AdjacentPostsAsCaller(AdjacentPostsSpec spec, bool callerHasPermission)
+        {
+            using (var host = HttpDriver.InProcess(callerHoldsMembersPermission: callerHasPermission))
+            {
+                var ids = SeedAdjacent(host, spec);
+                return FetchAdjacent(host, ids[spec.Subject.Title]);
+            }
+        }
+
+        /// <summary>
+        /// The status the adjacent posts endpoint answers for a post (an id no post has when <paramref name="post"/> is null)
+        /// and for a visible control post that sits between two published posts.
+        /// </summary>
+        /// <param name="post">The post asked about, or null for an unknown id.</param>
+        /// <returns>The status for the post and for the control post.</returns>
+        // AC-008
+        public (int Status, int ControlStatus) AdjacentPostsStatusForPost(RelatedPostSeed post)
+        {
+            using (var host = HttpDriver.InProcess())
+            {
+                var archiveId = (Guid)host.Exec(
+                    HttpDriver.CreateArchiveAction,
+                    new Dictionary<string, object> { ["title"] = "Adjacent archive " + Guid.NewGuid().ToString("N") }).Observation["archiveId"];
+                SeedAccessPost(host, archiveId, RelatedPostSeed.Published("Older control", new DateTime(2000, 6, 1), "Access"));
+                var controlId = SeedAccessPost(host, archiveId, RelatedPostSeed.Published("Control post", new DateTime(2001, 1, 1), "Access"));
+                SeedAccessPost(host, archiveId, RelatedPostSeed.Published("Newer control", new DateTime(2002, 6, 1), "Access"));
+                var targetId = post == null ? Guid.NewGuid() : SeedAccessPost(host, archiveId, post);
+                return (FetchAdjacent(host, targetId).Status, FetchAdjacent(host, controlId).Status);
+            }
+        }
+
+        /// <summary>
+        /// The status the adjacent posts endpoint answers for an existing post and a caller, under the given access configuration.
+        /// </summary>
+        /// <param name="anonymousAllowed">Whether the Web API allows anonymous access.</param>
+        /// <param name="callerHasPermission">Whether the caller holds the post API permission.</param>
+        /// <returns>The status and the number of neighbours returned (0 to 2).</returns>
+        // AC-009
+        public (int Status, int Neighbours) AdjacentPostsStatusForCaller(bool anonymousAllowed, bool callerHasPermission)
+        {
+            using (var host = HttpDriver.InProcess(anonymousAllowed, callerHasPermission))
+            {
+                var spec = new AdjacentPostsSpec(
+                    RelatedPostSeed.Published("Middle", new DateTime(2001, 1, 2), "Access"),
+                    RelatedPostSeed.Published("Older", new DateTime(2001, 1, 1), "Access"),
+                    RelatedPostSeed.Published("Newer", new DateTime(2001, 1, 3), "Access"));
+                var outcome = FetchAdjacent(host, SeedAdjacent(host, spec)[spec.Subject.Title]);
+                return (outcome.Status, (outcome.PreviousTitle == null ? 0 : 1) + (outcome.NextTitle == null ? 0 : 1));
+            }
+        }
+
+        /// <summary>
+        /// Seeds the posts of the spec, then loads the subject through the real post page model and asks it for the
+        /// previous and next post the page would link.
+        /// </summary>
+        /// <param name="spec">The posts to seed.</param>
+        /// <param name="readerHoldsMembers">Whether the reader holds the members permission.</param>
+        /// <returns>The titles of the previous and next post, null for none.</returns>
+        // AC-011
+        // AC-012
+        public AdjacentPageResult AdjacentLinksOnPage(AdjacentPostsSpec spec, bool readerHoldsMembers = false)
+        {
+            using (var host = HttpDriver.InProcess())
+            {
+                var ids = SeedAdjacent(host, spec);
+                return (AdjacentPageResult)host.Exec(
+                    HttpDriver.AdjacentPostsOnPageAction,
+                    new Dictionary<string, object> { ["postId"] = ids[spec.Subject.Title], ["readerHoldsMembers"] = readerHoldsMembers }).Observation["page"];
+            }
+        }
+
+        /// <summary>Reads the archive of the running site and lists the slugs of its posts, newest first (the order the archive shows).</summary>
+        /// <returns>The post slugs, newest first.</returns>
+        // AC-011
+        public IReadOnlyList<string> ArchivePostSlugsNewestFirst()
+        {
+            var slugs = new List<string>();
+            for (var page = 1; page <= 20; page++)
+            {
+                var html = Page(page == 1 ? "/blog" : "/blog/page/" + page);
+                var found = Regex.Matches(html, "<article>.*?<a href=\"/blog/([^\"/]+)\"", RegexOptions.Singleline)
+                    .Cast<Match>().Select(m => m.Groups[1].Value).Where(slug => !slugs.Contains(slug)).ToList();
+                if (found.Count == 0)
+                {
+                    break;
+                }
+                slugs.AddRange(found);
+            }
+            return slugs;
+        }
+
+        /// <summary>
+        /// Opens the post page of the given slug on the running site and reads its previous/next navigation: the
+        /// <c>adjacent-posts</c> block, its rel="prev" and rel="next" links with their titles, whether the block comes before the
+        /// related-posts section, and the neighbours the archive order expects for that post.
+        /// </summary>
+        /// <param name="postSlug">The slug of the post under /blog.</param>
+        /// <returns>What the page shows of the adjacent posts and what it should show.</returns>
+        // AC-011
+        public PostPageAdjacentOutcome PostPageAdjacentLinks(string postSlug)
+        {
+            var html = Page("/blog/" + postSlug);
+            var nav = Regex.Match(
+                html, "<nav[^>]*class=\"[^\"]*\\badjacent-posts\\b[^\"]*\"[^>]*>(.*?)</nav>", RegexOptions.Singleline);
+            AdjacentLink previous = null, next = null;
+            var beforeRelated = true;
+            if (nav.Success)
+            {
+                foreach (Match anchor in Regex.Matches(nav.Groups[1].Value, "<a\\b([^>]*)>(.*?)</a>", RegexOptions.Singleline))
+                {
+                    var rel = Regex.Match(anchor.Groups[1].Value, "rel=\"([^\"]*)\"");
+                    var href = Regex.Match(anchor.Groups[1].Value, "href=\"([^\"]*)\"");
+                    var link = new AdjacentLink(
+                        WebUtility.HtmlDecode(Regex.Replace(anchor.Groups[2].Value, "<[^>]+>", " ")).Trim(),
+                        href.Success ? href.Groups[1].Value : string.Empty);
+                    if (rel.Success && rel.Groups[1].Value == "prev") { previous = link; }
+                    if (rel.Success && rel.Groups[1].Value == "next") { next = link; }
+                }
+                var related = Regex.Match(html, "<section[^>]*class=\"[^\"]*\\brelated-posts\\b");
+                beforeRelated = !related.Success || nav.Index < related.Index;
+            }
+
+            var slugs = ArchivePostSlugsNewestFirst().ToList();
+            var at = slugs.IndexOf(postSlug);
+            var expectedPrevious = at >= 0 && at + 1 < slugs.Count ? "/blog/" + slugs[at + 1] : null;
+            var expectedNext = at > 0 ? "/blog/" + slugs[at - 1] : null;
+            return new PostPageAdjacentOutcome(nav.Success, previous, next, beforeRelated, expectedPrevious, expectedNext);
+        }
+
+        private static Dictionary<string, Guid> SeedAdjacent(HttpDriver host, AdjacentPostsSpec spec)
+        {
+            var archiveIds = new Dictionary<int, Guid>();
+            var ids = new Dictionary<string, Guid>();
+            foreach (var post in spec.Posts)
+            {
+                if (!archiveIds.TryGetValue(post.Archive, out var archiveId))
+                {
+                    archiveId = (Guid)host.Exec(
+                        HttpDriver.CreateArchiveAction,
+                        new Dictionary<string, object> { ["title"] = "Archive " + post.Archive + " " + Guid.NewGuid().ToString("N") }).Observation["archiveId"];
+                    archiveIds[post.Archive] = archiveId;
+                }
+                ids[post.Title] = (Guid)host.Exec(
+                    HttpDriver.CreatePostAction,
+                    new Dictionary<string, object>
+                    {
+                        ["archiveId"] = archiveId,
+                        ["title"] = post.Title,
+                        ["published"] = post.PublishedAt,
+                        ["blockText"] = spec.WithBlocks ? "Some text in a content block" : null,
+                        ["category"] = post.Category,
+                        ["permission"] = post.Permission,
+                        ["tags"] = post.Tags.Count == 0 ? null : post.Tags.ToArray()
+                    }).Observation["postId"];
+            }
+            return ids;
+        }
+
+        private static AdjacentPostsOutcome FetchAdjacent(HttpDriver host, Guid postId)
+        {
+            var result = host.Fetch("/api/post/adjacent/" + postId);
+            var status = (int)result.Observation[HttpDriver.StatusKey];
+            var body = result.Observation.TryGetValue(HttpDriver.BodyKey, out var b) ? (string)b : string.Empty;
+            if (status != 200)
+            {
+                return new AdjacentPostsOutcome(status, null, null, null, null);
+            }
+            using (var doc = JsonDocument.Parse(body))
+            {
+                string[] PropertiesOf(JsonElement e) => e.ValueKind != JsonValueKind.Object ? null : e.EnumerateObject()
+                    .Where(p => !(p.Name.ToLowerInvariant() == "blocks" && (p.Value.ValueKind == JsonValueKind.Null || (p.Value.ValueKind == JsonValueKind.Array && p.Value.GetArrayLength() == 0))))
+                    .Select(p => p.Name.ToLowerInvariant()).ToArray();
+                string TitleOf(JsonElement e) => e.ValueKind != JsonValueKind.Object ? null :
+                    e.EnumerateObject().First(p => p.Name.ToLowerInvariant() == "title").Value.GetString();
+                JsonElement Side(string name)
+                {
+                    foreach (var p in doc.RootElement.EnumerateObject())
+                    {
+                        if (p.Name.ToLowerInvariant() == name)
+                        {
+                            return p.Value.Clone();
+                        }
+                    }
+                    return default;
+                }
+                var previous = Side("previous");
+                var next = Side("next");
+                return new AdjacentPostsOutcome(status, TitleOf(previous), TitleOf(next), PropertiesOf(previous), PropertiesOf(next));
+            }
+        }
+
         private static Guid SeedAccessPost(HttpDriver host, Guid archiveId, RelatedPostSeed post) =>
             (Guid)host.Exec(
                 HttpDriver.CreatePostAction,
@@ -1400,6 +1658,11 @@ namespace Piranha.Acceptance.Dsl
         /// <param name="permission">The permission, e.g. <see cref="WebApiTestHost.MembersPermission"/>.</param>
         /// <returns>The seed with the permission.</returns>
         public RelatedPostSeed WithPermission(string permission) => new RelatedPostSeed(Title, PublishedAt, Category, Tags, Archive, Excerpt, permission, Slug);
+
+        /// <summary>The same post published at an exact date and time (use a fixed past value), so posts can share a date.</summary>
+        /// <param name="publishedAt">The exact publication date and time.</param>
+        /// <returns>The seed with the exact publication time.</returns>
+        public RelatedPostSeed PublishedAtExactly(DateTime publishedAt) => new RelatedPostSeed(Title, publishedAt, Category, Tags, Archive, Excerpt, Permission, Slug);
 
         /// <summary>The same post with an explicit slug.</summary>
         /// <param name="slug">The slug.</param>
@@ -2502,5 +2765,111 @@ namespace Piranha.Acceptance.Dsl
 
         /// <summary>Gets how many comments are stored for the visible control post after the calls.</summary>
         public int ControlStored { get; }
+    }
+
+    /// <summary>The posts an adjacent posts scenario starts from: the subject and the other posts.</summary>
+    public sealed class AdjacentPostsSpec
+    {
+        /// <summary>Creates a spec.</summary>
+        /// <param name="subject">The post the neighbours are asked for.</param>
+        /// <param name="others">The other posts to seed; titles must be unique.</param>
+        public AdjacentPostsSpec(RelatedPostSeed subject, params RelatedPostSeed[] others)
+        {
+            Subject = subject;
+            Posts = new[] { subject }.Concat(others).ToList();
+        }
+
+        /// <summary>Gets the post the neighbours are asked for.</summary>
+        public RelatedPostSeed Subject { get; }
+
+        /// <summary>Gets every seeded post, the subject first.</summary>
+        public IReadOnlyList<RelatedPostSeed> Posts { get; }
+
+        /// <summary>Gets whether every post carries a content block.</summary>
+        public bool WithBlocks { get; private set; }
+
+        /// <summary>The same spec with a content block on every post.</summary>
+        /// <returns>The spec.</returns>
+        public AdjacentPostsSpec WithContentBlocks() =>
+            new AdjacentPostsSpec(Subject, Posts.Skip(1).ToArray()) { WithBlocks = true };
+    }
+
+    /// <summary>What the adjacent posts endpoint answered.</summary>
+    public sealed class AdjacentPostsOutcome
+    {
+        /// <summary>Creates an outcome.</summary>
+        public AdjacentPostsOutcome(int status, string previousTitle, string nextTitle, string[] previousProperties, string[] nextProperties)
+        {
+            Status = status;
+            PreviousTitle = previousTitle;
+            NextTitle = nextTitle;
+            PreviousProperties = previousProperties;
+            NextProperties = nextProperties;
+        }
+
+        /// <summary>Gets the HTTP status.</summary>
+        public int Status { get; }
+
+        /// <summary>Gets the title of the previous post, or null when it is missing or JSON null.</summary>
+        public string PreviousTitle { get; }
+
+        /// <summary>Gets the title of the next post, or null when it is missing or JSON null.</summary>
+        public string NextTitle { get; }
+
+        /// <summary>Gets the lower-cased property names of the previous post (empty blocks left out), or null.</summary>
+        public string[] PreviousProperties { get; }
+
+        /// <summary>Gets the lower-cased property names of the next post (empty blocks left out), or null.</summary>
+        public string[] NextProperties { get; }
+    }
+
+    /// <summary>One previous/next link of a post page.</summary>
+    public sealed class AdjacentLink
+    {
+        /// <summary>Creates a link.</summary>
+        public AdjacentLink(string title, string href)
+        {
+            Title = title;
+            Href = href;
+        }
+
+        /// <summary>Gets the link text.</summary>
+        public string Title { get; }
+
+        /// <summary>Gets the link target.</summary>
+        public string Href { get; }
+    }
+
+    /// <summary>What a post page shows of its adjacent posts, with the neighbours the archive order expects.</summary>
+    public sealed class PostPageAdjacentOutcome
+    {
+        /// <summary>Creates an outcome.</summary>
+        public PostPageAdjacentOutcome(bool navPresent, AdjacentLink previous, AdjacentLink next, bool beforeRelated, string expectedPreviousHref, string expectedNextHref)
+        {
+            NavPresent = navPresent;
+            Previous = previous;
+            Next = next;
+            BeforeRelated = beforeRelated;
+            ExpectedPreviousHref = expectedPreviousHref;
+            ExpectedNextHref = expectedNextHref;
+        }
+
+        /// <summary>Gets whether the adjacent-posts block is on the page.</summary>
+        public bool NavPresent { get; }
+
+        /// <summary>Gets the rel="prev" link, or null.</summary>
+        public AdjacentLink Previous { get; }
+
+        /// <summary>Gets the rel="next" link, or null.</summary>
+        public AdjacentLink Next { get; }
+
+        /// <summary>Gets whether the block comes before the related-posts section (true when there is no such section).</summary>
+        public bool BeforeRelated { get; }
+
+        /// <summary>Gets the permalink of the older neighbour in the archive order, or null.</summary>
+        public string ExpectedPreviousHref { get; }
+
+        /// <summary>Gets the permalink of the newer neighbour in the archive order, or null.</summary>
+        public string ExpectedNextHref { get; }
     }
 }
