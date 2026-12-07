@@ -115,6 +115,112 @@ namespace Piranha.Acceptance.Dsl
         }
 
         /// <summary>
+        /// Opens the post page of the given slug on the running site and reads its adjacent posts block: the
+        /// <c>adjacent-posts</c> nav, its <c>rel="prev"</c> and <c>rel="next"</c> links with their titles, and whether the nav comes
+        /// before the related posts section. The neighbours the archive listing implies (newest first, so the previous post is the next
+        /// older one) are read alongside, so the seed's dates do not matter.
+        /// </summary>
+        /// <param name="postSlug">The slug of the post under /blog.</param>
+        /// <returns>What the page shows and what it should show.</returns>
+        // AC-011
+        public AdjacentLinksPageOutcome PostPageAdjacentLinks(string postSlug)
+        {
+            var permalinks = BlogPermalinksNewestFirst();
+            var own = "/blog/" + postSlug;
+            var index = permalinks.IndexOf(own);
+            if (index < 0)
+            {
+                throw new InvalidOperationException("The archive does not list " + own);
+            }
+            var html = Page(own);
+            var nav = Regex.Match(
+                html, "<nav[^>]*class=\"[^\"]*\\badjacent-posts\\b[^\"]*\"[^>]*>(.*?)</nav>", RegexOptions.Singleline);
+            AdjacentPageLink LinkOf(string rel)
+            {
+                if (!nav.Success)
+                {
+                    return null;
+                }
+                foreach (Match anchor in Regex.Matches(nav.Groups[1].Value, "(<a\\b[^>]*>)(.*?)</a>", RegexOptions.Singleline))
+                {
+                    if (AttributeOf(anchor.Groups[1].Value, "rel") == rel)
+                    {
+                        var text = WebUtility.HtmlDecode(Regex.Replace(anchor.Groups[2].Value, "<[^>]+>", " "));
+                        return new AdjacentPageLink(Regex.Replace(text, @"\s+", " ").Trim(), AttributeOf(anchor.Groups[1].Value, "href"));
+                    }
+                }
+                return null;
+            }
+
+            var related = Regex.Match(html, "<section[^>]*class=\"[^\"]*\\brelated-posts\\b");
+            return new AdjacentLinksPageOutcome(
+                nav.Success,
+                nav.Success && (!related.Success || nav.Index < related.Index),
+                LinkOf("prev"),
+                LinkOf("next"),
+                index + 1 < permalinks.Count ? permalinks[index + 1] : null,
+                index > 0 ? permalinks[index - 1] : null);
+        }
+
+        /// <summary>The slugs of the posts the running site's blog archive lists, newest first.</summary>
+        /// <returns>The slugs.</returns>
+        // AC-011
+        public IReadOnlyList<string> BlogPostSlugs() =>
+            BlogPermalinksNewestFirst().Select(p => p.Substring("/blog/".Length)).ToList();
+
+        /// <summary>
+        /// Seeds the posts of the spec, then runs the real post page model's adjacent posts method for every seeded post as a reader
+        /// with or without the permission that restricted posts carry.
+        /// </summary>
+        /// <param name="spec">The posts to seed; titles must be unique within the spec.</param>
+        /// <param name="callerHasPermission">Whether the reader holds <see cref="WebApiTestHost.MembersPermission"/>.</param>
+        /// <returns>What the page model returned for each seeded post, by title.</returns>
+        // AC-011
+        // AC-012
+        public AdjacentPageModelOutcome AdjacentLinksOnPage(AdjacentPostsSpec spec, bool callerHasPermission = false)
+        {
+            using (var host = HttpDriver.InProcess(callerHasMembersPermission: callerHasPermission))
+            {
+                var ids = SeedArchivePosts(host, spec.Posts, spec.WithBlocks);
+                var answers = new Dictionary<string, AdjacentPageResult>();
+                for (var i = 0; i < spec.Posts.Count; i++)
+                {
+                    answers[spec.Posts[i].Title] = (AdjacentPageResult)host.Exec(
+                        HttpDriver.AdjacentPostsOnPageAction,
+                        new Dictionary<string, object> { ["postId"] = ids[i], ["callerHasPermission"] = callerHasPermission }).Observation["page"];
+                }
+                return new AdjacentPageModelOutcome(answers);
+            }
+        }
+
+        private List<string> BlogPermalinksNewestFirst()
+        {
+            var permalinks = new List<string>();
+            for (var pageNumber = 1; pageNumber <= 20; pageNumber++)
+            {
+                string html;
+                try
+                {
+                    html = Page(pageNumber == 1 ? "/blog" : "/blog/page/" + pageNumber);
+                }
+                catch (InvalidOperationException) when (pageNumber > 1)
+                {
+                    break;
+                }
+                var found = Regex.Split(html, "<article>").Skip(1)
+                    .Select(a => Regex.Match(a, "<a href=\"(/blog/[^\"]+)\""))
+                    .Where(m => m.Success).Select(m => m.Groups[1].Value)
+                    .Where(p => !permalinks.Contains(p)).ToList();
+                if (found.Count == 0)
+                {
+                    break;
+                }
+                permalinks.AddRange(found);
+            }
+            return permalinks;
+        }
+
+        /// <summary>
         /// Opens the search result page of an archive on the running site and reads what it shows:
         /// the search form, the result heading with the shown text and number, the post cards,
         /// the no-match message and the pager links. The result page is expected to carry the
@@ -2585,6 +2691,83 @@ namespace Piranha.Acceptance.Dsl
 
         /// <summary>Gets the publish date text shown beside the link (empty when none).</summary>
         public string Date { get; }
+    }
+
+    /// <summary>One link of the adjacent posts block on the post page.</summary>
+    public sealed class AdjacentPageLink
+    {
+        /// <summary>Creates a link.</summary>
+        /// <param name="title">The link text.</param>
+        /// <param name="href">The link target.</param>
+        public AdjacentPageLink(string title, string href)
+        {
+            Title = title;
+            Href = href;
+        }
+
+        /// <summary>Gets the link text.</summary>
+        public string Title { get; }
+
+        /// <summary>Gets the link target.</summary>
+        public string Href { get; }
+    }
+
+    /// <summary>What a post page shows of its adjacent posts, and the neighbours the archive listing implies.</summary>
+    public sealed class AdjacentLinksPageOutcome
+    {
+        /// <summary>Creates an outcome.</summary>
+        /// <param name="navPresent">Whether the adjacent posts nav is on the page.</param>
+        /// <param name="beforeRelated">Whether the nav comes before the related posts section (or there is none).</param>
+        /// <param name="previous">The previous link, or null.</param>
+        /// <param name="next">The next link, or null.</param>
+        /// <param name="expectedPreviousHref">The permalink of the post the previous link should lead to, or null.</param>
+        /// <param name="expectedNextHref">The permalink of the post the next link should lead to, or null.</param>
+        public AdjacentLinksPageOutcome(
+            bool navPresent, bool beforeRelated, AdjacentPageLink previous, AdjacentPageLink next, string expectedPreviousHref, string expectedNextHref)
+        {
+            NavPresent = navPresent;
+            BeforeRelated = beforeRelated;
+            Previous = previous;
+            Next = next;
+            ExpectedPreviousHref = expectedPreviousHref;
+            ExpectedNextHref = expectedNextHref;
+        }
+
+        /// <summary>Gets whether the adjacent posts nav is on the page.</summary>
+        public bool NavPresent { get; }
+
+        /// <summary>Gets whether the nav comes before the related posts section (or there is none).</summary>
+        public bool BeforeRelated { get; }
+
+        /// <summary>Gets the previous link, or null.</summary>
+        public AdjacentPageLink Previous { get; }
+
+        /// <summary>Gets the next link, or null.</summary>
+        public AdjacentPageLink Next { get; }
+
+        /// <summary>Gets the permalink the previous link should lead to, or null.</summary>
+        public string ExpectedPreviousHref { get; }
+
+        /// <summary>Gets the permalink the next link should lead to, or null.</summary>
+        public string ExpectedNextHref { get; }
+    }
+
+    /// <summary>What the post page model's adjacent posts method returned, by seeded title.</summary>
+    public sealed class AdjacentPageModelOutcome
+    {
+        private readonly IReadOnlyDictionary<string, AdjacentPageResult> _answers;
+
+        /// <summary>Creates an outcome.</summary>
+        /// <param name="answers">The result for each seeded title.</param>
+        public AdjacentPageModelOutcome(IReadOnlyDictionary<string, AdjacentPageResult> answers)
+        {
+            _answers = answers;
+        }
+
+        /// <summary>The result for the post with the given title.</summary>
+        /// <param name="title">The seeded title.</param>
+        /// <returns>The result.</returns>
+        public AdjacentPageResult Of(string title) => _answers[title];
     }
 
     /// <summary>What a post page shows of related posts.</summary>
