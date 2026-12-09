@@ -1,0 +1,9 @@
+# AURA installed files: agent skills, hooks and templates, not project code
+.agents/**
+.aura/**
+.claude/**
+.codex/**
+.skern/**
+.github/copilot/hooks/**
+.github/skills/**
+# End AURA installed files
