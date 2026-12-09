@@ -1,0 +1,91 @@
+{
+  "languages": [
+    "C#",
+    "JavaScript",
+    "Vue (single-file components)",
+    "SCSS",
+    "Razor (.cshtml)",
+    "Bash"
+  ],
+  "frameworks": [
+    "ASP.NET Core (net8.0; net9.0)",
+    "Entity Framework Core 8.0 / 9.0",
+    "ASP.NET Core Identity",
+    "ASP.NET Core MVC + Razor Pages",
+    "ASP.NET Core SignalR",
+    "xUnit 2.7.0",
+    "Vue 2.6.10",
+    "Bootstrap 4.4.1",
+    "jQuery 3.x"
+  ],
+  "build_systems": [
+    "dotnet CLI / MSBuild (Piranha.sln, Directory.Build.props)",
+    "NuGet",
+    "npm + gulp 4 (Manager and example-site assets)"
+  ],
+  "file_counts_by_extension": {
+    "cs": 774,
+    "resx": 468,
+    "js": 123,
+    "cshtml": 108,
+    "scss": 62,
+    "vue": 44,
+    "woff2": 35,
+    "png": 35,
+    "csproj": 27,
+    "css": 22,
+    "json": 18,
+    "jpg": 18,
+    "md": 16,
+    "yml": 7,
+    "svg": 7,
+    "woff": 5,
+    "ttf": 3,
+    "sh": 3,
+    "eot": 3,
+    "defaults": 2,
+    "txt": 1,
+    "targets": 1,
+    "sln": 1,
+    "props": 1
+  },
+  "target_frameworks": [
+    "net8.0",
+    "net9.0"
+  ],
+  "crg": {
+    "node_kinds": {
+      "File": 855,
+      "Class": 903,
+      "Function": 1746
+    },
+    "nodes_by_language": {
+      "csharp": 3405,
+      "javascript": 50,
+      "vue": 46,
+      "bash": 3
+    },
+    "edges": {
+      "CALLS": 72426,
+      "CONTAINS": 3284,
+      "IMPORTS_FROM": 2064,
+      "INHERITS": 557
+    },
+    "type_kinds_from_source": {
+      "class": 818,
+      "interface": 67,
+      "enum": 17,
+      "record": 1
+    }
+  },
+  "evidence": {
+    "languages": "file-extension census of tracked project files (AURA-installed files and build output left out) + CRG node languages",
+    "frameworks": "PackageReference / Sdk attributes in the 27 .csproj files, Directory.Build.props, core/Piranha.Manager/package.json",
+    "build_systems": "Piranha.sln, Directory.Build.props, pack.sh, core/Piranha.Manager/gulpfile.js"
+  },
+  "scan": {
+    "mode": "crg-only",
+    "commit": "9df96ffd33bf6b61a3f201f22a2528ff06486898",
+    "generated_at": "2026-12-09T19:15:12Z"
+  }
+}

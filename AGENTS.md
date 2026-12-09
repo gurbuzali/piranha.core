@@ -93,3 +93,130 @@ Details in `.aura/assets/reference/cli-commands.md`. Flags in `aura <command> --
 | `aura task <start\|match\|skill-select>` | Claim a task, audit it vs the diff, name its skill. |
 | `aura review record` | Snapshot the tracker vs the execution review for remediation. |
 | `aura review security-lens <triage\|diff\|show\|log\|prompt\|check\|restart\|scope\|reanchor\|reset>` | Triage and grade the security lens. |
+
+# Project Agent Instructions
+
+> Added by `/aura.bootstrap`, layered on top of the AURA Project Contract above. The contract is managed by `aura init` / `aura switch`; this part holds project-specific context. On conflict the contract and its policy order win.
+
+## Project Context
+
+Before making any changes, read these files to understand the project:
+
+1. **Project Description**: `.aura/artifacts/project-description.md` — what Piranha CMS does, who uses it, the domain glossary
+2. **Technical Specification**: `.aura/artifacts/project-technical-specification.md` — stack, versions, architecture, tooling
+3. **Overall Guidelines**: `.aura/artifacts/overall-guidelines.md` — AURA / OBSS policy layers and upstream project rules (non-negotiable)
+4. **Project Guidelines**: `.aura/artifacts/project-guidelines.md` — coding conventions, patterns, testing approach, review checklist
+
+Before scoping or planning work, also read the structural map (brownfield):
+
+5. **Component inventory**: `.aura/artifacts/codebase-intelligence/component-inventory.md` — every type with namespace, file and line range
+6. **Dependency graph**: `.aura/artifacts/codebase-intelligence/dependency-graph.md` — project references, cross-project coupling, cycles
+7. **Risk areas**: `.aura/artifacts/codebase-intelligence/risk-areas.md` — hub types, largest types, structural caveats
+8. **Test readiness** (advisory): `.aura/artifacts/codebase-intelligence/test-infrastructure.md`
+
+The scan ran in **crg-only** mode: there is no aura-sense semantic index for this repository (`codebase_intelligence.aura_sense.enabled = false` in `.aura/settings.json`). For conceptual "where is X" questions use `rg` together with the files above. The graph resolves few C# calls and does not see dependency injection, `.cshtml` or `.resx`, so confirm blast radius with a text search before changing a public member.
+
+`user-project-description.md` at the repository root is the operator's project description; its **Open Items** are unanswered questions, not facts.
+
+## Development Commands
+
+Only commands the repository itself declares (`README.md`, `test.sh`, `pack.sh`, `.github/workflows/`, gulpfiles).
+
+```bash
+# Restore and build the solution (README.md, .github/workflows/dotnet.yml)
+dotnet restore
+dotnet build --no-restore
+
+# Run an example site; Manager UI at /manager (README.md)
+cd examples/MvcWeb && dotnet run
+
+# Run tests with coverage, serial run settings (test.sh, run after a build)
+./test.sh
+
+# Run tests the way Linux CI does (.github/workflows/dotnet.yml)
+dotnet test -f net9.0 --no-build -s build/tests.runsettings --verbosity normal
+
+# Rebuild the Manager JavaScript / CSS bundle (README.md, core/Piranha.Manager/gulpfile.js)
+cd core/Piranha.Manager && npm install && gulp min:js && gulp min:css
+
+# Build Release and pack all NuGet packages into ./artifacts (pack.sh)
+./pack.sh
+```
+
+No lint or format command is declared in the repository.
+
+## Key Files & Directories
+
+| Path | Purpose |
+|------|---------|
+| `Piranha.sln` | Solution (26 projects; `test/Piranha.AspNetCore.Identity.Tests` is not listed) |
+| `Directory.Build.props` | Target frameworks `net8.0;net9.0`, package version, package metadata |
+| `core/Piranha/` | Core library: `IApi`, models, services, repository contracts, `App` registries, extension points |
+| `core/Piranha.AspNetCore/`, `core/Piranha.AspNetCore.Hosting/` | Routing middleware, helpers, `AddPiranha` / `UsePiranha` |
+| `core/Piranha.Manager/` | Admin UI: Razor areas, API controllers, services, `assets/src` → `assets/dist` (committed build output) |
+| `core/Piranha.Manager.Localization/Resources/` | Manager `.resx` strings (Crowdin-managed translations) |
+| `core/Piranha.WebApi/` | Headless Web API controllers |
+| `data/Piranha.Data.EF/` | EF Core entities, repositories, `DataModelMapper` |
+| `data/Piranha.Data.EF.*/`, `identity/Piranha.AspNetCore.Identity.*/` | Per-database `DbContext` and migrations (SQLite, SQL Server, MySQL, PostgreSQL) |
+| `identity/Piranha.AspNetCore.Identity/` | ASP.NET Core Identity module and user management UI |
+| `examples/MvcWeb/`, `examples/RazorWeb/` | Runnable sample sites on SQLite |
+| `test/Piranha.Tests/` | Main xUnit suite; `BaseTestsAsync.cs` is the integration-test base class |
+| `build/tests.runsettings` | Serial test execution; pass it with `-s` |
+| `.github/workflows/` | CI (Linux, Windows), CodeQL, NuGet publishing |
+| `pack.sh` | List of packable projects; keep in step with `publish_to_nuget.yml` |
+
+## Active Technologies
+
+- C# on .NET `net8.0` / `net9.0`, ASP.NET Core (MVC, Razor Pages, SignalR), Entity Framework Core 8 / 9, ASP.NET Core Identity
+- SQLite, SQL Server, MySQL (Pomelo), PostgreSQL (Npgsql)
+- Newtonsoft.Json 13.0.3, Markdig 0.40.0, SixLabors.ImageSharp 2.1.13, Azure.Storage.Blobs 12.18.0
+- Manager front end: Vue 2.6.10, Bootstrap 4.4.1, jQuery 3, TinyMCE (vendored), built with gulp 4 and sass
+- Tests: xUnit 2.7.0, coverlet 6.0.2
+- CI: GitHub Actions, CodeQL, Coveralls
+
+## Working Rules for This Repository
+
+- A persisted property is added in four places: the `Piranha.Models` type, the `Piranha.Data` entity, `DataModelMapper`, and a migration in every provider package.
+- A change under `core/Piranha.Manager/assets/src` is not live until `assets/dist` is rebuilt and committed in the same change.
+- Core packages stay cross-platform and free of site front-end code (`CONTRIBUTING.md`).
+- New C# files carry the license header and XML doc comments; nullable reference types stay off.
+- Run the tests related to the change, always with `-s build/tests.runsettings`.
+
+## Issue Tracking
+
+This project uses **beads (br)** for issue tracking:
+
+```bash
+br ready              # Find available work
+br show <id>          # View issue details
+br update <id> --status in_progress  # Claim work
+br close <id>         # Complete work
+br sync --flush-only  # Sync beads state
+```
+
+## AURA Workflow
+
+Use the AURA workflow for structured development:
+
+```
+/aura.bootstrap  → Initialize project context (run once)
+/aura.brief      → Define what to implement next
+/aura.plan       → Create blueprint with high-level tasks
+/aura.tasks      → Convert plan into tracked tasks
+/aura.execute    → Implement tasks in dependency order
+/aura.review     → Review the output of any step
+```
+
+### ATDD Rule (Mandatory)
+
+- Acceptance criteria must use `AC-XXX` IDs and Gherkin scenarios (`Given/When/Then`).
+- Acceptance criteria and scenarios must describe externally observable behavior in business/domain language, not implementation details.
+- `/aura.plan` must create acceptance test stubs before implementation begins.
+- `/aura.plan` records acceptance traceability, public interface / verification channel, and verification mode (`automated-test` or `ai-fallback`).
+- `ai-fallback` means the agent performs scenario-based behavioral verification against observable outcomes when no automated harness exists yet; it is not satisfied by reading the code and declaring the logic correct.
+- `/aura.execute` consumes existing stubs and drives red → green against the current acceptance target; it does not author new stubs.
+- `/aura.review` must distinguish automated evidence from `ai-fallback` evidence.
+
+## Session Completion
+
+> Within an Aura workflow, after a `PASS` or `PASS_WITH_NOTES` verdict from `/aura.review execution` (the final execution review), the agent offers a Session Completion Handoff that commits and pushes the session's work with user consent. The handoff defines its own git/`br` sequence. Mid-lifecycle reviews (`brief`, `plan`, `tasks`) do not trigger the handoff: on `PASS`/`PASS_WITH_NOTES` they advance to the next workflow phase, and on `NEEDS_REVISION`/`ESCALATE` they block advancement until the artifact is fixed or the escalation is resolved. See `skill:aura.lifecycle § Session Completion Handoff` (canonical protocol).
