@@ -53,6 +53,102 @@ public class PageApiController : Controller
     }
 
     /// <summary>
+    /// Gets the direct children of the page with the specified id.
+    /// </summary>
+    /// <param name="id">The parent page id</param>
+    /// <returns>The children, ordered by sort order</returns>
+    [HttpGet]
+    [Route("children/{id:Guid}")]
+    public virtual async Task<IActionResult> GetChildrenById(Guid id)
+    {
+        if (!Module.AllowAnonymousAccess)
+        {
+            if (!(await _auth.AuthorizeAsync(User, Permissions.Pages)).Succeeded)
+            {
+                return Unauthorized();
+            }
+        }
+
+        var page = await _api.Pages.GetByIdAsync<PageBase>(id);
+        if (page == null)
+        {
+            return NotFound();
+        }
+
+        var sitemap = await _api.Sites.GetSitemapAsync(page.SiteId, onlyPublished: false);
+        var parent = FindItem(sitemap, id);
+        if (parent == null)
+        {
+            return NotFound();
+        }
+
+        var children = new List<PageChildItem>();
+        foreach (var item in parent.Items.OrderBy(i => i.SortOrder))
+        {
+            if (!await IsVisibleInMenuAsync(item))
+            {
+                continue;
+            }
+            children.Add(new PageChildItem
+            {
+                Id = item.Id,
+                Title = item.Title,
+                NavigationTitle = item.NavigationTitle,
+                Permalink = item.Permalink,
+                SortOrder = item.SortOrder
+            });
+        }
+        return Json(children);
+    }
+
+    /// <summary>
+    /// Checks if the item would be listed in the public site menu for
+    /// the current caller: published, not hidden and every listed
+    /// permission passes.
+    /// </summary>
+    private async Task<bool> IsVisibleInMenuAsync(SitemapItem item)
+    {
+        if (!item.Published.HasValue || item.Published.Value > DateTime.Now || item.IsHidden)
+        {
+            return false;
+        }
+        foreach (var permission in item.Permissions)
+        {
+            try
+            {
+                if (!(await _auth.AuthorizeAsync(User, permission)).Succeeded)
+                {
+                    return false;
+                }
+            }
+            catch (InvalidOperationException)
+            {
+                // The permission has no policy (no longer registered),
+                // so the caller cannot hold it.
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static SitemapItem FindItem(IEnumerable<SitemapItem> items, Guid id)
+    {
+        foreach (var item in items)
+        {
+            if (item.Id == id)
+            {
+                return item;
+            }
+            var found = FindItem(item.Items, id);
+            if (found != null)
+            {
+                return found;
+            }
+        }
+        return null;
+    }
+
+    /// <summary>
     /// Gets the full page model for the page with
     /// the specified slug in the default site.
     /// </summary>
