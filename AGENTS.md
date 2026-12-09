@@ -116,7 +116,7 @@ Before scoping or planning work, also read the structural map (brownfield):
 
 The scan ran in **crg-only** mode: there is no aura-sense semantic index for this repository (`codebase_intelligence.aura_sense.enabled = false` in `.aura/settings.json`). For conceptual "where is X" questions use `rg` together with the files above. The graph resolves few C# calls and does not see dependency injection, `.cshtml` or `.resx`, so confirm blast radius with a text search before changing a public member.
 
-`user-project-description.md` at the repository root is the operator's project description; its **Open Items** are unanswered questions, not facts.
+`user-project-description.md` at the repository root is the operator's project description.
 
 ## Development Commands
 
@@ -180,7 +180,8 @@ No lint or format command is declared in the repository.
 - A change under `core/Piranha.Manager/assets/src` is not live until `assets/dist` is rebuilt and committed in the same change.
 - Core packages stay cross-platform and free of site front-end code (`CONTRIBUTING.md`).
 - New C# files carry the license header and XML doc comments; nullable reference types stay off.
-- Run the tests related to the change, always with `-s build/tests.runsettings`.
+- Run the tests related to the change, always with `-s build/tests.runsettings`. With only a newer .NET runtime installed, prefix with `DOTNET_ROLL_FORWARD=Major`, for example `DOTNET_ROLL_FORWARD=Major dotnet test test/Piranha.Tests/Piranha.Tests.csproj -f net9.0 -s build/tests.runsettings --filter "FullyQualifiedName~Piranha.Tests.Utils"`.
+- The base branch is `main`. This fork is detached from upstream; where repository files say `master`, read `main`.
 
 ## Issue Tracking
 

@@ -93,7 +93,7 @@ The example sites and all integration tests use SQLite (`Filename=./piranha.db`,
 | Hosting | decided by the host application; the repository ships libraries |
 | Distribution | NuGet packages with symbols (`snupkg`) and SourceLink |
 
-The workflows trigger on `master`; the local default branch is `main`.
+The base branch of this fork is `main` (`.aura/settings.json` `git.base_branch`). The workflow files still trigger on `master`, as inherited from upstream, so they do not run for `main` until they are changed.
 
 ## Development Tooling
 
@@ -186,7 +186,7 @@ test/
 - **E2E / UI tests**: none. The Manager front end has no test harness.
 - **Linting**: not enforced in CI; CodeQL runs on push and pull request.
 - **Readiness**: see `.aura/artifacts/codebase-intelligence/test-infrastructure.md` (advisory). Main gaps: the Manager, `Piranha.AspNetCore`, `Piranha.WebApi` and the non-SQLite providers have no tests; the Identity test project is not in the solution.
-- **Local note**: the scan host had only the .NET 10 runtimes, so the `net8.0` / `net9.0` test hosts could not start there.
+- **Running on a newer runtime**: a machine with only the .NET 10 runtime runs the `net9.0` tests by rolling forward: `DOTNET_ROLL_FORWARD=Major dotnet test test/Piranha.Tests/Piranha.Tests.csproj -f net9.0 -s build/tests.runsettings --filter "FullyQualifiedName~<TestClass>"`. Verified on the bootstrap host (37 `Utils` tests in 2 s, 165 page tests on SQLite in 18 s, all passing). The tests then execute on .NET 10, not 9.
 
 ## Security Considerations
 

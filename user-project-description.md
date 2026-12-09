@@ -1,17 +1,19 @@
 # Piranha CMS (piranha.core)
 
-> Written by `/aura.bootstrap` from repository evidence only, at the operator's request ("write it by reading the code"). No statement here comes from an interview; anything the repository does not show is listed under **Open Items**.
+> Written by `/aura.bootstrap` from repository evidence, at the operator's request, then completed with the operator's answers (marked "from the operator").
 
 ## Purpose
 
 Piranha CMS is a decoupled, cross-platform, package-based CMS framework for .NET and Entity Framework Core (from `README.md`, `core/Piranha/README.md`). It is a library that a host ASP.NET Core application adds through `builder.AddPiranha(...)` / `app.UsePiranha(...)` (from `examples/RazorWeb/Program.cs`), not a standalone product. It ships as a set of NuGet packages, version `12.2.0` (from `Directory.Build.props`, `pack.sh`).
+
+This repository is a fork that is **detached from upstream** `PiranhaCMS/piranha.core`: development continues here independently, as normal ongoing work (new features, improvements to existing ones, bug fixes). Upstream's contribution rules are kept as this project's own conventions, not as a requirement to stay mergeable (from the operator).
 
 ## Users and Stakeholders
 
 - **Application developers** who build websites on the framework by referencing the NuGet packages and defining their own content types (from `README.md`, `examples/`).
 - **Content editors and administrators** who manage content in the Manager interface at `~/manager` (from `README.md`, `core/Piranha.Manager`).
 - **API consumers** of the headless Web API module (from `core/Piranha.WebApi`).
-- **Upstream maintainers**: Piranha CMS, supported by the .NET Foundation; MIT licensed (from `README.md`, `LICENSE`, `Directory.Build.props`).
+- **Owner of this fork**: the operator's team, developing it independently of upstream (from the operator). The code originates from Piranha CMS under the .NET Foundation and is MIT licensed (from `README.md`, `LICENSE`).
 
 ## Non-Goals
 
@@ -49,7 +51,7 @@ From `core/Piranha/IApi.cs`, `core/Piranha/Models`, `core/Piranha/Extend` and `c
 - **Test coverage must go up or stay the same** with each contribution; tests use xUnit (from `CONTRIBUTING.md`).
 - **Public API surface**: the packages are published to NuGet and signed (from `.github/workflows/publish_to_nuget.yml`), so a change to a public type is a change for every downstream application.
 - **Manager localization** goes through Crowdin over the `.resx` files in `core/Piranha.Manager.Localization/Resources` (from `crowdin.yml`).
-- **Branching**: feature branches and pull requests; never commit to the default branch (from `CONTRIBUTING.md`).
+- **Branching**: feature branches and pull requests into `main`, the base branch (from the operator); never commit to it directly (from `CONTRIBUTING.md`, which still says `master`).
 
 ## Existing System
 
@@ -65,11 +67,4 @@ The Manager front end is Vue 2.6 + Bootstrap 4 + jQuery, built with gulp into `c
 
 ## Open Items
 
-The repository does not answer these; nothing was assumed for them:
-
-- **Purpose of this copy.** The checkout is named `piranha-lean` and its `origin` is a fork of `PiranhaCMS/piranha.core`. What is this fork for, and how does it differ from upstream?
-- **Scope of the first increment.** What is the next piece of work to deliver here?
-- **Success criteria.** How will that work be judged done?
-- **What must keep working unchanged.** Beyond the public NuGet API and the existing tests, is there behavior that must be preserved?
-- **Default branch.** The local branch is `main`; upstream's workflows trigger on `master`. Which is the base branch for pull requests?
-- **Deadlines, compliance or data rules.** None are stated in the repository.
+None. Scope and success criteria are not fixed up front: this is ongoing development, and each piece of work defines its own in its brief (`/aura.brief`).

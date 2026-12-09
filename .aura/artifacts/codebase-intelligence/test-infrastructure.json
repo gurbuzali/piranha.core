@@ -62,45 +62,40 @@
   ],
   "runtime_profile": {
     "not_measured": true,
-    "reason": "The suite was not run. This host has only the .NET 10.0.14 runtimes while every project targets net8.0;net9.0, so the test hosts cannot start here without installing the 8.0 / 9.0 runtimes or forcing roll-forward; bootstrap does neither.",
+    "reason": "The full suite was not run during bootstrap, so no per-tier wall-clock is recorded. The suite is runnable on this host: it has only the .NET 10.0.14 runtimes, and the net9.0 test host starts with DOTNET_ROLL_FORWARD=Major (two scoped runs passed: 37 Utils tests in 2 s, 165 page tests on SQLite in 18 s).",
     "unit": null,
     "integration": null,
     "hotspots": [],
     "scoped_commands": [
       {
         "tier": "unit",
-        "command": "dotnet test test/Piranha.Tests/Piranha.Tests.csproj -f net9.0 -s build/tests.runsettings --filter \"FullyQualifiedName~Piranha.Tests.Utils\"",
+        "command": "DOTNET_ROLL_FORWARD=Major dotnet test test/Piranha.Tests/Piranha.Tests.csproj -f net9.0 -s build/tests.runsettings --filter \"FullyQualifiedName~Piranha.Tests.Utils\"",
         "evidence": [
           ".github/workflows/dotnet.yml:25 (framework and runsettings flags)",
-          "test/Piranha.Tests/Utils/ holds the tests that need no database"
+          "test/Piranha.Tests/Utils/ holds the tests that need no database",
+          "the DOTNET_ROLL_FORWARD=Major prefix is needed only where the .NET 9 runtime is not installed; verified on the bootstrap host"
         ]
       },
       {
         "tier": "integration",
-        "command": "dotnet test test/Piranha.Tests/Piranha.Tests.csproj -f net9.0 -s build/tests.runsettings --filter \"FullyQualifiedName~Piranha.Tests.Services.<TestClass>\"",
+        "command": "DOTNET_ROLL_FORWARD=Major dotnet test test/Piranha.Tests/Piranha.Tests.csproj -f net9.0 -s build/tests.runsettings --filter \"FullyQualifiedName~Piranha.Tests.Services.<TestClass>\"",
         "evidence": [
           ".github/workflows/dotnet.yml:25",
-          "test/Piranha.Tests/Services/*.cs carry [Collection(\"Integration tests\")] and run against SQLite (CONTRIBUTING.md \u00a7 Testing)"
+          "test/Piranha.Tests/Services/*.cs carry [Collection(\"Integration tests\")] and run against SQLite (CONTRIBUTING.md \u00a7 Testing)",
+          "the DOTNET_ROLL_FORWARD=Major prefix is needed only where the .NET 9 runtime is not installed; verified on the bootstrap host"
         ]
       }
     ],
     "evidence": [
       "`dotnet --list-runtimes` on the scan host: Microsoft.NETCore.App 10.0.14 and Microsoft.AspNetCore.App 10.0.14 only",
-      "Directory.Build.props:3 <TargetFrameworks>net8.0;net9.0</TargetFrameworks>"
+      "Directory.Build.props:3 <TargetFrameworks>net8.0;net9.0</TargetFrameworks>",
+      "`DOTNET_ROLL_FORWARD=Major dotnet test test/Piranha.Tests/Piranha.Tests.csproj -f net9.0 -s build/tests.runsettings --filter \"FullyQualifiedName~Piranha.Tests.Utils\"`: Passed 37, Failed 0, 2 s",
+      "same command with `--filter \"FullyQualifiedName~Piranha.Tests.Services.PageTests\"`: Passed 165, Failed 0, 18 s"
     ]
   },
   "remediation": [
     {
       "rank": 1,
-      "title": "Make the suite runnable where work is done: install the .NET 8.0 and 9.0 runtimes (or agree a roll-forward setting), then record runtime and a local coverage baseline",
-      "priority": "high",
-      "dimension": "runtime_profile",
-      "evidence": [
-        "runtime_profile.not_measured = true: host has .NET 10.0.14 runtimes only; Directory.Build.props:3 targets net8.0;net9.0"
-      ]
-    },
-    {
-      "rank": 2,
       "title": "Add tests for the Manager API controllers and services before changing them (1 test for 100 C# files)",
       "priority": "high",
       "dimension": "coverage_gaps",
@@ -109,7 +104,7 @@
       ]
     },
     {
-      "rank": 3,
+      "rank": 2,
       "title": "Add test/Piranha.AspNetCore.Identity.Tests to Piranha.sln so CI runs it",
       "priority": "medium",
       "dimension": "coverage_gaps",
@@ -118,7 +113,7 @@
       ]
     },
     {
-      "rank": 4,
+      "rank": 3,
       "title": "Cover Piranha.AspNetCore routing and URL generation, and the Web API controllers; no test project references them",
       "priority": "medium",
       "dimension": "coverage_gaps",
@@ -127,7 +122,7 @@
       ]
     },
     {
-      "rank": 5,
+      "rank": 4,
       "title": "Give each integration test class its own SQLite file and uploads folder, and pass build/tests.runsettings in the Windows CI job",
       "priority": "medium",
       "dimension": "fragility",
@@ -139,7 +134,7 @@
       ]
     },
     {
-      "rank": 6,
+      "rank": 5,
       "title": "Reset or isolate the static Piranha.App state between test classes",
       "priority": "low",
       "dimension": "fragility",
@@ -149,12 +144,22 @@
       ]
     },
     {
-      "rank": 7,
+      "rank": 6,
       "title": "Decide whether the Manager front end (Vue 2 components, gulp bundle) needs a test harness; none exists",
       "priority": "low",
       "dimension": "coverage_gaps",
       "evidence": [
         "core/Piranha.Manager/package.json declares no test script or test dependency"
+      ]
+    },
+    {
+      "rank": 7,
+      "title": "Record a full-suite runtime profile and a local coverage baseline (the suite runs here with DOTNET_ROLL_FORWARD=Major; only scoped runs were made)",
+      "priority": "low",
+      "dimension": "runtime_profile",
+      "evidence": [
+        "runtime_profile.not_measured = true: full suite not run during bootstrap",
+        "coverage_tool.level = null: no coverage report in the checkout"
       ]
     }
   ],

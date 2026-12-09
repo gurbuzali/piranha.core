@@ -42,28 +42,30 @@
 
 ## 4. Runtime profile
 
-- **Measured:** no — `not_measured`
+- **Measured:** no — `not_measured` (scoped runs only)
 - **Unit wall-clock:** —
 - **Integration wall-clock:** —
 - **Slow hotspots:** none recorded
 - **Scoped commands:**
-  - unit = `dotnet test test/Piranha.Tests/Piranha.Tests.csproj -f net9.0 -s build/tests.runsettings --filter "FullyQualifiedName~Piranha.Tests.Utils"`
-  - integration = `dotnet test test/Piranha.Tests/Piranha.Tests.csproj -f net9.0 -s build/tests.runsettings --filter "FullyQualifiedName~Piranha.Tests.Services.<TestClass>"`
-- **Reason (if not measured):** The suite was not run. This host has only the .NET 10.0.14 runtimes while every project targets net8.0;net9.0, so the test hosts cannot start here without installing the 8.0 / 9.0 runtimes or forcing roll-forward; bootstrap does neither.
+  - unit = `DOTNET_ROLL_FORWARD=Major dotnet test test/Piranha.Tests/Piranha.Tests.csproj -f net9.0 -s build/tests.runsettings --filter "FullyQualifiedName~Piranha.Tests.Utils"`
+  - integration = `DOTNET_ROLL_FORWARD=Major dotnet test test/Piranha.Tests/Piranha.Tests.csproj -f net9.0 -s build/tests.runsettings --filter "FullyQualifiedName~Piranha.Tests.Services.<TestClass>"`
+- **Reason (if not measured):** The full suite was not run during bootstrap, so no per-tier wall-clock is recorded. The suite is runnable on this host: it has only the .NET 10.0.14 runtimes, and the net9.0 test host starts with DOTNET_ROLL_FORWARD=Major (two scoped runs passed: 37 Utils tests in 2 s, 165 page tests on SQLite in 18 s).
 - **Evidence:**
   - `dotnet --list-runtimes` on the scan host: Microsoft.NETCore.App 10.0.14 and Microsoft.AspNetCore.App 10.0.14 only
   - Directory.Build.props:3 <TargetFrameworks>net8.0;net9.0</TargetFrameworks>
+  - `DOTNET_ROLL_FORWARD=Major dotnet test test/Piranha.Tests/Piranha.Tests.csproj -f net9.0 -s build/tests.runsettings --filter "FullyQualifiedName~Piranha.Tests.Utils"`: Passed 37, Failed 0, 2 s
+  - same command with `--filter "FullyQualifiedName~Piranha.Tests.Services.PageTests"`: Passed 165, Failed 0, 18 s
 
 ## 5. Prioritized remediation ("improve testing first")
 
 | Rank | Priority | Item | Dimension | Evidence |
 |------|----------|------|-----------|----------|
-| 1 | high | Make the suite runnable where work is done: install the .NET 8.0 and 9.0 runtimes (or agree a roll-forward setting), then record runtime and a local coverage baseline | runtime_profile | runtime_profile.not_measured = true: host has .NET 10.0.14 runtimes only; Directory.Build.props:3 targets net8.0;net9.0 |
-| 2 | high | Add tests for the Manager API controllers and services before changing them (1 test for 100 C# files) | coverage_gaps | test/Piranha.Manager.Tests holds one [Fact] (ManagerScriptingTests.cs); risk-areas.md lists Piranha.Manager.Services.PageService (863 lines) and PageApiController as MEDIUM hubs |
-| 3 | medium | Add test/Piranha.AspNetCore.Identity.Tests to Piranha.sln so CI runs it | coverage_gaps | Piranha.sln does not list Piranha.AspNetCore.Identity.Tests; .github/workflows/dotnet.yml:25 runs the solution-level `dotnet test` |
-| 4 | medium | Cover Piranha.AspNetCore routing and URL generation, and the Web API controllers; no test project references them | coverage_gaps | dependency-graph.md § Project reference graph: no test project references core/Piranha.AspNetCore or core/Piranha.WebApi; risk-areas.md lists PiranhaUrlExtensions as HIGH and RoutingMiddleware (528 lines) as MEDIUM |
-| 5 | medium | Give each integration test class its own SQLite file and uploads folder, and pass build/tests.runsettings in the Windows CI job | fragility | `test/Piranha.Tests/BaseTestsAsync.cs:38`<br>`test/Piranha.Tests/BaseTests.cs:22`<br>`.github/workflows/dotnet_win.yml:25`<br>`test/Piranha.Tests/xunit.runner.json:4` |
-| 6 | low | Reset or isolate the static Piranha.App state between test classes | fragility | `core/Piranha/App.cs:28`<br>`test/Piranha.Tests/App.cs:25` |
-| 7 | low | Decide whether the Manager front end (Vue 2 components, gulp bundle) needs a test harness; none exists | coverage_gaps | core/Piranha.Manager/package.json declares no test script or test dependency |
+| 1 | high | Add tests for the Manager API controllers and services before changing them (1 test for 100 C# files) | coverage_gaps | test/Piranha.Manager.Tests holds one [Fact] (ManagerScriptingTests.cs); risk-areas.md lists Piranha.Manager.Services.PageService (863 lines) and PageApiController as MEDIUM hubs |
+| 2 | medium | Add test/Piranha.AspNetCore.Identity.Tests to Piranha.sln so CI runs it | coverage_gaps | Piranha.sln does not list Piranha.AspNetCore.Identity.Tests; .github/workflows/dotnet.yml:25 runs the solution-level `dotnet test` |
+| 3 | medium | Cover Piranha.AspNetCore routing and URL generation, and the Web API controllers; no test project references them | coverage_gaps | dependency-graph.md § Project reference graph: no test project references core/Piranha.AspNetCore or core/Piranha.WebApi; risk-areas.md lists PiranhaUrlExtensions as HIGH and RoutingMiddleware (528 lines) as MEDIUM |
+| 4 | medium | Give each integration test class its own SQLite file and uploads folder, and pass build/tests.runsettings in the Windows CI job | fragility | `test/Piranha.Tests/BaseTestsAsync.cs:38`<br>`test/Piranha.Tests/BaseTests.cs:22`<br>`.github/workflows/dotnet_win.yml:25`<br>`test/Piranha.Tests/xunit.runner.json:4` |
+| 5 | low | Reset or isolate the static Piranha.App state between test classes | fragility | `core/Piranha/App.cs:28`<br>`test/Piranha.Tests/App.cs:25` |
+| 6 | low | Decide whether the Manager front end (Vue 2 components, gulp bundle) needs a test harness; none exists | coverage_gaps | core/Piranha.Manager/package.json declares no test script or test dependency |
+| 7 | low | Record a full-suite runtime profile and a local coverage baseline (the suite runs here with DOTNET_ROLL_FORWARD=Major; only scoped runs were made) | runtime_profile | runtime_profile.not_measured = true: full suite not run during bootstrap<br>coverage_tool.level = null: no coverage report in the checkout |
 
 > Recommended pre-transformation ordering. Advisory — never a gate; `skill:strategy-selection` keeps its own per-component testability gate.

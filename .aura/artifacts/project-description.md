@@ -10,7 +10,7 @@ priority: P0
 
 ## Project Name
 
-Piranha CMS — `piranha.core` (local checkout `piranha-lean`, a fork of `PiranhaCMS/piranha.core`)
+Piranha CMS — `piranha.core` (local checkout `piranha-lean`; a fork of `PiranhaCMS/piranha.core` that is detached from upstream and developed independently)
 
 ## Overview
 
@@ -24,7 +24,7 @@ Teams building content-driven websites on ASP.NET Core need content modeling, an
 
 - **Primary**: application developers who reference the NuGet packages and build a site on top of them (`README.md`, `examples/`).
 - **Secondary**: content editors and administrators working in the Manager UI at `~/manager`; consumers of the headless Web API (`core/Piranha.WebApi`); authors of community packages that extend the framework through modules, blocks and fields.
-- **Maintainers**: Piranha CMS, supported by the .NET Foundation (MIT license).
+- **Maintainers**: the team that owns this fork. The code originates from Piranha CMS under the .NET Foundation (MIT license).
 
 ## Core Capabilities
 
@@ -41,13 +41,14 @@ Teams building content-driven websites on ASP.NET Core need content modeling, an
 
 The framework is open source (MIT), published on NuGet and funded through Open Collective and sponsors (`README.md`). Its value is being lightweight and composable: `CONTRIBUTING.md` states that it is a framework and not a product, that it must stay cross-platform, and that features which do not fit belong in community packages.
 
-The business purpose of this particular fork is not stated in the repository (see **Open Questions**).
+This fork is detached from upstream: it is the place where development continues (new features, improvements, bug fixes), with no requirement to stay mergeable with `PiranhaCMS/piranha.core` (from the operator).
 
 ## Current State
 
-- **Status**: Maintenance / active upstream. Recent history is bug fixes and performance work (for example an N+1 fix in the user list).
+- **Status**: Active development in this fork, independent of upstream. Recent history is bug fixes and performance work (for example an N+1 fix in the user list).
+- **Base branch**: `main`.
 - **Maturity**: Mature. Version `12.2.0`; `SECURITY.md` still lists `10.x` as the only supported line, which is out of date against `Directory.Build.props`.
-- **Team Size**: not derivable for this fork; upstream is a community project.
+- **Team Size**: not stated.
 - **AURA project state**: brownfield, role `developer`, work types `frontend` and `backend`.
 
 ## Key Integrations
@@ -96,10 +97,4 @@ From `CONTRIBUTING.md`:
 
 ## Open Questions
 
-Carried from `user-project-description.md` § Open Items; nothing was assumed for them:
-
-- What this fork is for and how it differs from upstream.
-- The scope and success criteria of the first increment of work.
-- Which behavior, beyond the public NuGet API and the existing tests, must be preserved.
-- Whether `main` (local) or `master` (upstream workflows) is the base branch.
-- Deadlines, compliance or data-handling rules.
+None. Scope and success criteria are set per piece of work in its brief, not up front for the project.

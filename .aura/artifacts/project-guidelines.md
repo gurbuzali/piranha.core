@@ -12,13 +12,12 @@ priority: P0
 
 ### Branching and Pull Requests
 
-- Work on a feature branch and send a pull request from it; never commit to the default branch (`CONTRIBUTING.md`).
-- Upstream's default branch is `master` and the CI workflows trigger on it. This checkout's default branch is `main`. Which one is the pull-request base is an open item in `user-project-description.md`; `.aura/settings.json` has no `git.base_branch` set.
+- The base branch is `main` (`.aura/settings.json` `git.base_branch`). Work on a feature branch and open a pull request into `main`; never commit to it directly.
+- This fork is detached from upstream `PiranhaCMS/piranha.core`. `CONTRIBUTING.md` and the workflow files still say `master`; read that as `main` here.
 
 ### Issue Tracking
 
 - AURA tracks work items with beads (`br`). No `.beads/` directory exists yet; `/aura.tasks` creates it with the first brief.
-- Upstream uses GitHub issues and pull requests.
 
 ### Session Protocol
 
@@ -95,7 +94,7 @@ priority: P0
 - Build an `IApi` with the base class's `CreateApi()` helper; do not mock repositories.
 - A change to `core/Piranha`, `Piranha.AttributeBuilder`, `Piranha.ImageSharp`, `Piranha.Local.FileStorage` or `data/Piranha.Data.EF` gets tests in `test/Piranha.Tests`. Manager and Identity changes go to their own test projects, which are nearly empty today (one test each): add the first tests rather than skipping them.
 - Run the tests related to the change, for example `dotnet test test/Piranha.Tests/Piranha.Tests.csproj -f net9.0 -s build/tests.runsettings --filter "FullyQualifiedName~Piranha.Tests.Services.PageTests"`.
-- The project targets `net8.0` and `net9.0`; a machine with only a newer runtime cannot start the test hosts.
+- The project targets `net8.0` and `net9.0`. On a machine that has only a newer runtime (for example .NET 10), prefix the command with `DOTNET_ROLL_FORWARD=Major`; the tests then run on the newer runtime.
 
 ## Deployment & Operations
 

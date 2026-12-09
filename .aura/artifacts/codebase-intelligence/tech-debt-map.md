@@ -610,7 +610,7 @@
 ## Notes
 
 - **`deprecated-api` omitted.** No upstream artifact identifies deprecated API usage. Package versions in `classification.json` and `dependency-graph.json` `modules[].package_references` (Vue 2.6.10, Bootstrap 4.4.1, SixLabors.ImageSharp 2.1.13, Newtonsoft.Json 13.0.3) are recorded there for the planner; age alone is not treated as deprecation.
-- **`framework-mismatch` omitted.** No modernization target is stated for this repository (`user-project-description.md` § Open Items), so there is nothing to measure a mismatch against.
+- **`framework-mismatch` omitted.** No modernization target is stated for this repository, so there is nothing to measure a mismatch against.
 - **`missing-abstraction` omitted.** No graph signal shows repeated cross-boundary access that an abstraction would remove.
 - **`dependency-cycle` items are namespace-level, inside one assembly each.** The project reference graph is acyclic.
 - **`large-component` uses `line_count > 500` or `method_count > 30`** as exposed by `component-inventory.md`; generated `Migrations/` classes, tests and `examples/` are left out.
