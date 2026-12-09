@@ -114,8 +114,17 @@ public class PageApiController : Controller
         }
         foreach (var permission in item.Permissions)
         {
-            if (!(await _auth.AuthorizeAsync(User, permission)).Succeeded)
+            try
             {
+                if (!(await _auth.AuthorizeAsync(User, permission)).Succeeded)
+                {
+                    return false;
+                }
+            }
+            catch (InvalidOperationException)
+            {
+                // The permission has no policy (no longer registered),
+                // so the caller cannot hold it.
                 return false;
             }
         }

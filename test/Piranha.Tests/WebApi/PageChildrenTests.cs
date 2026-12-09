@@ -96,7 +96,7 @@ public class PageChildrenTests : BaseTestsAsync
 
         Assert.Equal(HARDWARE_ID, items[0].Id);
         Assert.Equal("Hardware", items[0].Title);
-        Assert.Equal("", items[0].NavigationTitle ?? "");
+        Assert.Null(items[0].NavigationTitle);
         Assert.Equal("/products/hardware", items[0].Permalink);
         Assert.True(items[0].SortOrder < items[1].SortOrder);
 
@@ -116,7 +116,7 @@ public class PageChildrenTests : BaseTestsAsync
     {
         var items = await GetChildren(PRODUCTS_ID);
 
-        Assert.True(string.IsNullOrWhiteSpace(items.Single(i => i.Id == HARDWARE_ID).NavigationTitle));
+        Assert.Null(items.Single(i => i.Id == HARDWARE_ID).NavigationTitle);
     }
 
     [Fact]
@@ -294,6 +294,78 @@ public class PageChildrenTests : BaseTestsAsync
         }
 
         Assert.Equal(new[] { "Live child" }, Titles(await GetChildren(parentId)));
+    }
+
+    [Fact]
+    public async Task UnknownParentIsUnauthorizedForCallerWithoutPagesClaim()
+    {
+        var result = await CreateController(false, User()).GetChildrenById(Guid.NewGuid());
+
+        Assert.IsType<UnauthorizedResult>(result);
+    }
+
+    [Fact]
+    public async Task UnknownParentIsNotFoundForCallerWithPagesClaim()
+    {
+        var result = await CreateController(false, User(Piranha.WebApi.Permissions.Pages)).GetChildrenById(Guid.NewGuid());
+
+        Assert.IsType<NotFoundResult>(result);
+    }
+
+    [Fact]
+    public async Task ExcludedChildBeforeVisibleSiblingDoesNotHideTheRest()
+    {
+        using (var api = CreateApi())
+        {
+            await SavePage(api, Guid.NewGuid(), "HiddenFirst", PRODUCTS_ID, 0, hidden: true);
+            await SavePage(api, Guid.NewGuid(), "RestrictedSecond", PRODUCTS_ID, 1, permissions: new[] { PERM_A });
+        }
+
+        var titles = Titles(await GetChildren(PRODUCTS_ID));
+
+        Assert.Equal(new[] { "Hardware", "Software" }, titles);
+    }
+
+    [Fact]
+    public async Task FilterAppliesToCredentialedCallerWhenAnonymousAccessIsOff()
+    {
+        using (var api = CreateApi())
+        {
+            await SavePage(api, Guid.NewGuid(), "Members", PRODUCTS_ID, 0, permissions: new[] { PERM_A });
+            await SavePage(api, Guid.NewGuid(), "Secret", PRODUCTS_ID, 1, hidden: true);
+        }
+        var pages = Piranha.WebApi.Permissions.Pages;
+
+        Assert.Equal(new[] { "Hardware", "Software" }, Titles(await Children(false, User(pages))));
+        Assert.Equal(new[] { "Members", "Hardware", "Software" }, Titles(await Children(false, User(pages, PERM_A))));
+    }
+
+    [Fact]
+    public async Task HiddenAndRestrictedParentsStillReturnTheirVisibleChildren()
+    {
+        var hiddenId = Guid.NewGuid();
+        var restrictedId = Guid.NewGuid();
+        using (var api = CreateApi())
+        {
+            await SavePage(api, hiddenId, "Hidden parent", null, 5, hidden: true);
+            await SavePage(api, Guid.NewGuid(), "Child of hidden", hiddenId, 0);
+            await SavePage(api, restrictedId, "Restricted parent", null, 6, permissions: new[] { PERM_A });
+            await SavePage(api, Guid.NewGuid(), "Child of restricted", restrictedId, 0);
+        }
+
+        Assert.Equal(new[] { "Child of hidden" }, Titles(await GetChildren(hiddenId)));
+        Assert.Equal(new[] { "Child of restricted" }, Titles(await GetChildren(restrictedId)));
+    }
+
+    [Fact]
+    public async Task ChildWithUnregisteredPermissionIsHiddenFromEveryoneLackingIt()
+    {
+        using (var api = CreateApi())
+        {
+            await SavePage(api, Guid.NewGuid(), "Stale", PRODUCTS_ID, 5, permissions: new[] { "NeverRegistered" });
+        }
+
+        Assert.Equal(new[] { "Hardware", "Software" }, Titles(await GetChildren(PRODUCTS_ID)));
     }
 
     private static List<string> Titles(List<PageChildItem> items) => items.Select(i => i.Title).ToList();
