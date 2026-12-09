@@ -202,62 +202,6 @@ internal class PostRepository : IPostRepository
     }
 
     /// <summary>
-    /// Gets the ids of the published posts directly before and after the specified post
-    /// in its archive, ordered by published date then id. Reads at most one row per direction.
-    /// </summary>
-    /// <param name="postId">The post id</param>
-    /// <param name="hiddenPermissions">Permissions that exclude a post from the result</param>
-    /// <returns>The ids of the previous (older) and next (newer) post, null where missing</returns>
-    public async Task<Models.AdjacentPosts<Guid?>> GetAdjacent(Guid postId, IEnumerable<string> hiddenPermissions = null)
-    {
-        var result = new Models.AdjacentPosts<Guid?>();
-        var now = DateTime.Now;
-
-        var source = await _db.Posts
-            .AsNoTracking()
-            .Where(p => p.Id == postId)
-            .Select(p => new { p.BlogId, p.Published })
-            .FirstOrDefaultAsync()
-            .ConfigureAwait(false);
-
-        if (source == null || source.Published == null || source.Published > now)
-        {
-            return result;
-        }
-
-        var blogId = source.BlogId;
-        var pub = source.Published;
-        var hidden = hiddenPermissions?.ToList();
-
-        var candidates = _db.Posts
-            .AsNoTracking()
-            .Where(p => p.BlogId == blogId && p.Published != null && p.Published <= now);
-
-        if (hidden != null && hidden.Count > 0)
-        {
-            candidates = candidates.Where(p => !p.Permissions.Any(pp => hidden.Contains(pp.Permission)));
-        }
-
-        result.Previous = await candidates
-            .Where(p => p.Published < pub || (p.Published == pub && p.Id.CompareTo(postId) < 0))
-            .OrderByDescending(p => p.Published)
-            .ThenByDescending(p => p.Id)
-            .Select(p => (Guid?)p.Id)
-            .FirstOrDefaultAsync()
-            .ConfigureAwait(false);
-
-        result.Next = await candidates
-            .Where(p => p.Published > pub || (p.Published == pub && p.Id.CompareTo(postId) > 0))
-            .OrderBy(p => p.Published)
-            .ThenBy(p => p.Id)
-            .Select(p => (Guid?)p.Id)
-            .FirstOrDefaultAsync()
-            .ConfigureAwait(false);
-
-        return result;
-    }
-
-    /// <summary>
     /// Gets the available post items for the given site.
     /// </summary>
     /// <param name="siteId">The site id</param>

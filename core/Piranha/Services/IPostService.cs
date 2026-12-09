@@ -21,17 +21,6 @@ public interface IPostService
     Task<T> CreateAsync<T>(string typeId = null) where T : PostBase;
 
     /// <summary>
-    /// Gets the published posts directly before (older) and after (newer) the specified
-    /// post in its archive. The ordering and visibility rules are decided by the repository.
-    /// The result is not cached.
-    /// </summary>
-    /// <param name="postId">The post id</param>
-    /// <param name="hiddenPermissions">Permissions that exclude a post from the result</param>
-    /// <typeparam name="T">The model type</typeparam>
-    /// <returns>The previous and next post, null where missing or if the post is unknown or not published</returns>
-    Task<AdjacentPosts<T>> GetAdjacentAsync<T>(Guid postId, IEnumerable<string> hiddenPermissions = null) where T : PostBase;
-
-    /// <summary>
     /// Gets the available posts for the specified blog.
     /// </summary>
     /// <param name="blogId">The unique blog id</param>
