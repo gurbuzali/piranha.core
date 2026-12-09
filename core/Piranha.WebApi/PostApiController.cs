@@ -250,6 +250,41 @@ public class PostApiController : Controller
     }
 
     /// <summary>
+    /// Gets the published posts directly before (older) and after (newer) the
+    /// post with the specified id in its archive, as post info models. Posts the
+    /// caller may not see are skipped. An unknown, draft, future-dated or hidden
+    /// post answers 404.
+    /// </summary>
+    /// <param name="id">The post id</param>
+    /// <returns>The previous and next post info models, null where missing</returns>
+    [HttpGet]
+    [Route("adjacent/{id:Guid}")]
+    public virtual async Task<IActionResult> GetAdjacent(Guid id)
+    {
+        if (!Module.AllowAnonymousAccess)
+        {
+            if (!(await _auth.AuthorizeAsync(User, Permissions.Posts)).Succeeded)
+            {
+                return Unauthorized();
+            }
+        }
+
+        var post = await _api.Posts.GetByIdAsync<PostInfo>(id);
+        if (post == null || !post.IsPublished)
+        {
+            return NotFound();
+        }
+
+        var hidden = await GetHiddenPermissionsAsync();
+        if (post.Permissions.Any(p => hidden.Contains(p)))
+        {
+            return NotFound();
+        }
+
+        return Json(await _api.Posts.GetAdjacentAsync<PostInfo>(id, hidden));
+    }
+
+    /// <summary>
     /// Gets one page of the approved comments of the published post with
     /// the specified id, newest first.
     /// </summary>

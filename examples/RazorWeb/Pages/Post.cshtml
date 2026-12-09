@@ -106,6 +106,22 @@
             @Html.DisplayFor(m => m.Comments)
         </div>
     }
+    @{
+        var adjacent = await Model.GetAdjacentPostsAsync();
+    }
+    @if (adjacent.Previous != null || adjacent.Next != null)
+    {
+        <nav class="adjacent-posts container">
+            @if (adjacent.Previous != null)
+            {
+                <a rel="prev" href="@adjacent.Previous.Permalink">&laquo; @adjacent.Previous.Title</a>
+            }
+            @if (adjacent.Next != null)
+            {
+                <a rel="next" href="@adjacent.Next.Permalink">@adjacent.Next.Title &raquo;</a>
+            }
+        </nav>
+    }
     @if (related.Any())
     {
         <section class="related-posts container">
