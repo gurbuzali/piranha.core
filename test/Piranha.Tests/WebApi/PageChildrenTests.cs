@@ -205,6 +205,106 @@ public class PageChildrenTests : BaseTestsAsync
         Assert.IsType<UnauthorizedResult>(result);
     }
 
+    [Fact]
+    public async Task UnpublishedChildrenAreNotListed()
+    {
+        using (var api = CreateApi())
+        {
+            await SavePage(api, Guid.NewGuid(), "Future", PRODUCTS_ID, 5, published: DateTime.Now.AddDays(1));
+            await SavePage(api, Guid.NewGuid(), "Draft", PRODUCTS_ID, 6);
+            var draft = await api.Pages.GetBySlugAsync<PageBase>("products/draft", SITE_ID);
+            draft.Published = null;
+            await api.Pages.SaveAsync(draft);
+        }
+
+        var titles = (await GetChildren(PRODUCTS_ID)).Select(i => i.Title).ToList();
+
+        Assert.Equal(new[] { "Hardware", "Software" }, titles);
+    }
+
+    [Fact]
+    public async Task HiddenChildrenAreNotListed()
+    {
+        using (var api = CreateApi())
+        {
+            await SavePage(api, Guid.NewGuid(), "Secret", PRODUCTS_ID, 5, hidden: true);
+        }
+
+        var titles = (await GetChildren(PRODUCTS_ID)).Select(i => i.Title).ToList();
+
+        Assert.Equal(new[] { "Hardware", "Software" }, titles);
+    }
+
+    [Fact]
+    public async Task RestrictedChildNeedsEveryPermission()
+    {
+        using (var api = CreateApi())
+        {
+            await SavePage(api, Guid.NewGuid(), "Members", PRODUCTS_ID, 5,
+                permissions: new[] { PERM_A, PERM_B });
+        }
+        var open = new[] { "Hardware", "Software" };
+        var all = new[] { "Hardware", "Software", "Members" };
+
+        Assert.Equal(open, Titles(await Children(true, Anonymous())));
+        Assert.Equal(open, Titles(await Children(true, User(PERM_A))));
+        Assert.Equal(open, Titles(await Children(true, User(PERM_B))));
+        Assert.Equal(all, Titles(await Children(true, User(PERM_A, PERM_B))));
+    }
+
+    [Fact]
+    public async Task ChildItemExposesNoRestrictionInformation()
+    {
+        Assert.Equal(
+            new[] { "Id", "NavigationTitle", "Permalink", "SortOrder", "Title" },
+            typeof(PageChildItem).GetProperties().Select(p => p.Name).OrderBy(n => n));
+        await Task.CompletedTask;
+    }
+
+    [Fact]
+    public async Task ParentWithOnlyHiddenChildReturnsEmptyList()
+    {
+        var parentId = Guid.NewGuid();
+        using (var api = CreateApi())
+        {
+            await SavePage(api, parentId, "Lonely", null, 5);
+            await SavePage(api, Guid.NewGuid(), "Hidden child", parentId, 0, hidden: true);
+        }
+
+        Assert.Empty(await GetChildren(parentId));
+    }
+
+    [Fact]
+    public async Task ParentWithoutChildrenReturnsEmptyList()
+    {
+        Assert.Empty(await GetChildren(LAPTOPS_ID));
+    }
+
+    [Fact]
+    public async Task UnpublishedParentStillReturnsItsPublishedChildren()
+    {
+        var parentId = Guid.NewGuid();
+        using (var api = CreateApi())
+        {
+            await SavePage(api, parentId, "Draft parent", null, 5);
+            await SavePage(api, Guid.NewGuid(), "Live child", parentId, 0);
+            var parent = await api.Pages.GetByIdAsync<PageBase>(parentId);
+            parent.Published = null;
+            await api.Pages.SaveAsync(parent);
+        }
+
+        Assert.Equal(new[] { "Live child" }, Titles(await GetChildren(parentId)));
+    }
+
+    private static List<string> Titles(List<PageChildItem> items) => items.Select(i => i.Title).ToList();
+
+    private async Task<List<PageChildItem>> Children(bool allowAnonymous, ClaimsPrincipal user)
+    {
+        var result = await CreateController(allowAnonymous, user).GetChildrenById(PRODUCTS_ID);
+
+        return Assert.IsType<List<PageChildItem>>(Assert.IsType<JsonResult>(result).Value);
+    }
+
     private async Task<List<PageChildItem>> GetChildren(Guid id)
     {
         var result = await CreateController(true, Anonymous()).GetChildrenById(id);
@@ -240,7 +340,7 @@ public class PageChildrenTests : BaseTestsAsync
 
     private async Task SavePage(IApi api, Guid id, string title, Guid? parentId, int sortOrder,
         DateTime? published = null, bool hidden = false, string navigationTitle = null,
-        params string[] permissions)
+        string[] permissions = null)
     {
         var page = await ChildrenTestPage.CreateAsync(api);
         page.Id = id;
@@ -251,7 +351,7 @@ public class PageChildrenTests : BaseTestsAsync
         page.SortOrder = sortOrder;
         page.IsHidden = hidden;
         page.Published = published ?? DateTime.Now.AddDays(-1);
-        foreach (var p in permissions)
+        foreach (var p in permissions ?? Array.Empty<string>())
         {
             page.Permissions.Add(p);
         }

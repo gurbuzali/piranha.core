@@ -85,6 +85,10 @@ public class PageApiController : Controller
         var children = new List<PageChildItem>();
         foreach (var item in parent.Items.OrderBy(i => i.SortOrder))
         {
+            if (!await IsVisibleInMenuAsync(item))
+            {
+                continue;
+            }
             children.Add(new PageChildItem
             {
                 Id = item.Id,
@@ -95,6 +99,27 @@ public class PageApiController : Controller
             });
         }
         return Json(children);
+    }
+
+    /// <summary>
+    /// Checks if the item would be listed in the public site menu for
+    /// the current caller: published, not hidden and every listed
+    /// permission passes.
+    /// </summary>
+    private async Task<bool> IsVisibleInMenuAsync(SitemapItem item)
+    {
+        if (!item.Published.HasValue || item.Published.Value > DateTime.Now || item.IsHidden)
+        {
+            return false;
+        }
+        foreach (var permission in item.Permissions)
+        {
+            if (!(await _auth.AuthorizeAsync(User, permission)).Succeeded)
+            {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static SitemapItem FindItem(IEnumerable<SitemapItem> items, Guid id)
