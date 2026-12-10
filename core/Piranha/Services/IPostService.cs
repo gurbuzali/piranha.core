@@ -136,6 +136,29 @@ public interface IPostService
     Task<T> GetByIdAsync<T>(Guid id) where T : PostBase;
 
     /// <summary>
+    /// Gets the published posts of the same blog that are related to the post
+    /// with the specified id: posts sharing at least one tag, ranked by the number of
+    /// shared tags and then by published date. A post without tags is related to
+    /// the other posts in its category.
+    /// </summary>
+    /// <param name="id">The unique post id</param>
+    /// <param name="count">The number of posts to return, 1 to 10</param>
+    /// <returns>The related posts, or null if the post does not exist</returns>
+    Task<IEnumerable<DynamicPost>> GetRelatedAsync(Guid id, int count = 3);
+
+    /// <summary>
+    /// Gets the published posts of the same blog that are related to the post
+    /// with the specified id: posts sharing at least one tag, ranked by the number of
+    /// shared tags and then by published date. A post without tags is related to
+    /// the other posts in its category.
+    /// </summary>
+    /// <typeparam name="T">The model type</typeparam>
+    /// <param name="id">The unique post id</param>
+    /// <param name="count">The number of posts to return, 1 to 10</param>
+    /// <returns>The related posts, or null if the post does not exist</returns>
+    Task<IEnumerable<T>> GetRelatedAsync<T>(Guid id, int count = 3) where T : PostBase;
+
+    /// <summary>
     /// Gets the draft for the post model with the specified id.
     /// </summary>
     /// <param name="id">The unique id</param>

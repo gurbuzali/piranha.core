@@ -281,6 +281,64 @@ internal sealed class PostService : IPostService
     }
 
     /// <summary>
+    /// Gets the related posts for the post with the specified id.
+    /// </summary>
+    /// <param name="id">The unique post id</param>
+    /// <param name="count">The number of posts to return, 1 to 10</param>
+    /// <returns>The related posts, or null if the post does not exist</returns>
+    public Task<IEnumerable<DynamicPost>> GetRelatedAsync(Guid id, int count = 3)
+    {
+        return GetRelatedAsync<DynamicPost>(id, count);
+    }
+
+    /// <summary>
+    /// Gets the related posts for the post with the specified id.
+    /// </summary>
+    /// <typeparam name="T">The model type</typeparam>
+    /// <param name="id">The unique post id</param>
+    /// <param name="count">The number of posts to return, 1 to 10</param>
+    /// <returns>The related posts, or null if the post does not exist</returns>
+    public async Task<IEnumerable<T>> GetRelatedAsync<T>(Guid id, int count = 3) where T : PostBase
+    {
+        var post = await GetByIdAsync<PostInfo>(id).ConfigureAwait(false);
+        if (post == null)
+        {
+            return null;
+        }
+
+        count = Math.Min(Math.Max(count, 1), 10);
+
+        var tagIds = new HashSet<Guid>(post.Tags.Select(t => t.Id));
+        var categoryId = post.Category?.Id;
+
+        if (tagIds.Count == 0 && categoryId == null)
+        {
+            return new List<T>();
+        }
+
+        var candidates = (await GetAllAsync<T>(post.BlogId).ConfigureAwait(false))
+            .Where(p => p.Id != post.Id && IsPublished(p));
+
+        if (tagIds.Count > 0)
+        {
+            return candidates
+                .Select(p => new { Post = p, Shared = p.Tags.Count(t => tagIds.Contains(t.Id)) })
+                .Where(x => x.Shared > 0)
+                .OrderByDescending(x => x.Shared)
+                .ThenByDescending(x => x.Post.Published)
+                .Take(count)
+                .Select(x => x.Post)
+                .ToList();
+        }
+
+        return candidates
+            .Where(p => p.Category != null && p.Category.Id == categoryId.Value)
+            .OrderByDescending(p => p.Published)
+            .Take(count)
+            .ToList();
+    }
+
+    /// <summary>
     /// Gets the post model with the specified slug.
     /// </summary>
     /// <param name="blog">The unique blog slug</param>

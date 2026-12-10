@@ -74,6 +74,36 @@ public class PostApiController : Controller
     }
 
     /// <summary>
+    /// Gets the published posts related to the post with
+    /// the specified id.
+    /// </summary>
+    /// <param name="id">The post id</param>
+    /// <param name="count">The number of posts to return, 1 to 10 (default 3)</param>
+    /// <returns>The related posts</returns>
+    [HttpGet]
+    [Route("{id:Guid}/related")]
+    public virtual async Task<IActionResult> GetRelated(Guid id, int? count = null)
+    {
+        if (!Module.AllowAnonymousAccess)
+        {
+            if (!(await _auth.AuthorizeAsync(User, Permissions.Posts)).Succeeded)
+            {
+                return Unauthorized();
+            }
+        }
+        if (count.HasValue && count.Value <= 0)
+        {
+            return BadRequest();
+        }
+        var posts = await _api.Posts.GetRelatedAsync<PostBase>(id, count ?? 3);
+        if (posts == null)
+        {
+            return NotFound();
+        }
+        return Json(posts);
+    }
+
+    /// <summary>
     /// Gets the post info model for the post with
     /// the specified id.
     /// </summary>
