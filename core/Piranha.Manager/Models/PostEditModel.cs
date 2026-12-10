@@ -88,6 +88,16 @@ public class PostEditModel : Content.ContentEditModel
     public string Published { get; set; }
 
     /// <summary>
+    /// Gets/sets the optional expiry date (yyyy-MM-dd HH:mm).
+    /// </summary>
+    public string Expires { get; set; }
+
+    /// <summary>
+    /// Gets/sets if the post has expired.
+    /// </summary>
+    public bool IsExpired { get; set; }
+
+    /// <summary>
     /// Gets/sets the optional redirect url.
     /// </summary>
     public string RedirectUrl { get; set; }

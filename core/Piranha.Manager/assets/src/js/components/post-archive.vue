@@ -40,6 +40,7 @@
                         <small v-else-if="post.status === 'unpublished'" class="text-muted">| Unpublished</small>
                         <span v-if="post.status === 'draft'" class="badge badge-info float-right">{{ piranha.resources.texts.draft }}</span>
                         <span v-if="post.isScheduled" class="badge badge-info float-right">{{ piranha.resources.texts.scheduled }}</span>
+                        <span v-if="post.isExpired" class="badge badge-warning float-right">{{ piranha.resources.texts.expired }}</span>
                     </td>
                     <td>
                         {{ post.typeName }}
