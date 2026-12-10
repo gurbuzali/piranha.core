@@ -25,6 +25,9 @@ piranha.postedit = new Vue({
         },
         excerpt: null,
         published: null,
+        expiresDate: null,
+        expiresTime: null,
+        isExpired: false,
         redirectUrl: null,
         redirectType: null,
         enableComments: null,
@@ -118,6 +121,8 @@ piranha.postedit = new Vue({
             this.ogImage = model.ogImage;
             this.excerpt = model.excerpt;
             this.published = model.published;
+            this.setExpires(model.expires);
+            this.isExpired = model.isExpired;
             this.redirectUrl = model.redirectUrl;
             this.redirectType = model.redirectType;
             this.enableComments = model.enableComments;
@@ -232,6 +237,7 @@ piranha.postedit = new Vue({
                 },
                 excerpt: DOMPurify.sanitize(self.excerpt, {USE_PROFILES: {html: true}} ),
                 published: self.published,
+                expires: self.getExpires(),
                 redirectUrl: self.redirectUrl,
                 redirectType: self.redirectType,
                 enableComments: self.enableComments,
@@ -256,6 +262,8 @@ piranha.postedit = new Vue({
                 self.id = result.id;
                 self.slug = result.slug;
                 self.published = result.published;
+                self.setExpires(result.expires);
+                self.isExpired = result.isExpired;
                 self.state = result.state;
                 self.selectedRoute = result.selectedRoute;
 
@@ -352,6 +360,29 @@ piranha.postedit = new Vue({
             if (index !== -1) {
                 this.blocks.splice(index, 1);
             }
+        },
+        setExpires: function (expires) {
+            if (expires) {
+                var parts = expires.split(" ");
+                this.expiresDate = parts[0];
+                this.expiresTime = parts.length > 1 ? parts[1] : "00:00";
+            } else {
+                this.expiresDate = null;
+                this.expiresTime = null;
+            }
+        },
+        getExpires: function () {
+            if (!this.expiresDate) {
+                return null;
+            }
+            var date = this.expiresDate;
+            if (date instanceof Date) {
+                var pad = function (n) { return (n < 10 ? "0" : "") + n; };
+                date = date.getFullYear() + "-" + pad(date.getMonth() + 1) + "-" + pad(date.getDate());
+            } else {
+                date = ("" + date).substring(0, 10);
+            }
+            return date + " " + (this.expiresTime || "00:00");
         },
         updateBlockTitle: function (e) {
             for (var n = 0; n < this.blocks.length; n++) {

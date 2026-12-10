@@ -164,6 +164,7 @@ public class PostService
                 Published = p.Published?.ToString("yyyy-MM-dd HH:mm"),
                 Status = p.GetState(drafts.Contains(p.Id)),
                 isScheduled = p.Published.HasValue && p.Published.Value > DateTime.Now,
+                isExpired = p.Published.HasValue && p.IsExpired,
                 EditUrl = "manager/post/edit/"
             }).ToList();
 
@@ -274,6 +275,7 @@ public class PostService
             post.OgImage = model.OgImage;
             post.Excerpt = model.Excerpt;
             post.Published = !string.IsNullOrEmpty(model.Published) ? DateTime.Parse(model.Published) : (DateTime?)null;
+            post.Expires = !string.IsNullOrEmpty(model.Expires) ? DateTime.Parse(model.Expires) : (DateTime?)null;
             post.RedirectUrl = model.RedirectUrl;
             post.RedirectType = (RedirectType)Enum.Parse(typeof(RedirectType), model.RedirectType);
             post.EnableComments = model.EnableComments;
@@ -462,6 +464,7 @@ public class PostService
             OgImage = post.OgImage,
             Excerpt = post.Excerpt,
             Published = post.Published?.ToString("yyyy-MM-dd HH:mm"),
+            Expires = post.Expires?.ToString("yyyy-MM-dd HH:mm"),
             RedirectUrl = post.RedirectUrl,
             RedirectType = post.RedirectType.ToString(),
             EnableComments = post.EnableComments,
@@ -473,6 +476,7 @@ public class PostService
             UseExcerpt = type.UseExcerpt,
             UseHtmlExcerpt = config.HtmlExcerpt,
             IsScheduled = post.Published.HasValue && post.Published.Value > DateTime.Now,
+            IsExpired = post.Published.HasValue && post.IsExpired,
             SelectedRoute = route == null ? null : new RouteModel
             {
                 Title = route.Title,
