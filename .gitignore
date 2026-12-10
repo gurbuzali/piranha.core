@@ -265,3 +265,20 @@ _Pvt_Extensions
 
 # Rider generated files
 .idea
+
+# AURA / AI agent runtime directories
+.aura/*
+.agents/
+.codex/
+.claude/
+.github/skills/
+.skern/
+.github/copilot-instructions.md
+.github/copilot/settings.local.json
+.github/copilot/hooks/
+.beads/
+memory/
+AGENTS.md
+CLAUDE.md
+.code-review-graphignore
+# End AURA / AI agent runtime directories
