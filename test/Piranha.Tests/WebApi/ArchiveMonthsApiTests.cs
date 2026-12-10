@@ -33,7 +33,7 @@ public class ArchiveMonthsApiTests : BaseTestsAsync
     private readonly Guid BLOG_ID = Guid.NewGuid();
     private readonly Guid EMPTY_BLOG_ID = Guid.NewGuid();
     private readonly Guid PLAIN_PAGE_ID = Guid.NewGuid();
-    private Guid _catA, _tagX, _firstPost;
+    private Guid _catA, _catB, _tagX, _firstPost;
 
     [PageType(Title = "Months api blog", IsArchive = true)]
     public class MonthsApiBlog : Models.Page<MonthsApiBlog> { }
@@ -160,7 +160,7 @@ public class ArchiveMonthsApiTests : BaseTestsAsync
             // Dec 2025: 2 (A,x) + 1 (B,y); Nov 2025: 1 (B,y); Oct 2025: 1 (A,x); a draft and a future post
             _firstPost = await AddAsync(api, new DateTime(2025, 12, 3), "A", new[] { "x" });
             await AddAsync(api, new DateTime(2025, 12, 4), "A", new[] { "x" });
-            await AddAsync(api, new DateTime(2025, 12, 5), "B", new[] { "y" });
+            var b = await AddAsync(api, new DateTime(2025, 12, 5), "B", new[] { "y" });
             await AddAsync(api, new DateTime(2025, 11, 5), "B", new[] { "y" });
             await AddAsync(api, new DateTime(2025, 10, 5), "A", new[] { "x" });
             await AddAsync(api, null, "A", new[] { "x" });
@@ -169,6 +169,7 @@ public class ArchiveMonthsApiTests : BaseTestsAsync
             var info = await api.Posts.GetByIdAsync<PostInfo>(_firstPost);
             _catA = info.Category.Id;
             _tagX = info.Tags[0].Id;
+            _catB = (await api.Posts.GetByIdAsync<PostInfo>(b)).Category.Id;
         }
     }
 
@@ -218,6 +219,15 @@ public class ArchiveMonthsApiTests : BaseTestsAsync
 
         res = await client.SendAsync(Get($"api/archive/{BLOG_ID}/months?tag={_tagX}"));
         Assert.Equal(new[] { (2025, 12, 2), (2025, 10, 1) }, await MonthsAsync(res));
+
+        res = await client.SendAsync(Get($"api/archive/{BLOG_ID}/months?category={_catA}&tag={_tagX}"));
+        Assert.Equal(new[] { (2025, 12, 2), (2025, 10, 1) }, await MonthsAsync(res));
+
+        res = await client.SendAsync(Get($"api/archive/{BLOG_ID}/months?category={_catB}&tag={_tagX}"));
+        Assert.Empty(await MonthsAsync(res));
+
+        res = await client.SendAsync(Get($"api/archive/{BLOG_ID}/months?category={_catB}"));
+        Assert.Equal(new[] { (2025, 12, 1), (2025, 11, 1) }, await MonthsAsync(res));
 
         res = await client.SendAsync(Get($"api/archive/{BLOG_ID}/months?category={_catA}&tag={Guid.NewGuid()}"));
         Assert.Equal(HttpStatusCode.OK, res.StatusCode);

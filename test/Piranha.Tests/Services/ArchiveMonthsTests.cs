@@ -116,6 +116,15 @@ public class ArchiveMonthsTests : BaseTestsAsync
         }
     }
 
+    private async Task<Guid> TagIdAsync(Guid postId, string title)
+    {
+        using (var api = CreateApi())
+        {
+            var post = await api.Posts.GetByIdAsync<PostInfo>(postId);
+            return post.Tags.Single(t => t.Title == title).Id;
+        }
+    }
+
     private async Task<(Guid category, Guid[] tags)> TaxonomyOfAsync(Guid postId)
     {
         using (var api = CreateApi())
@@ -150,14 +159,59 @@ public class ArchiveMonthsTests : BaseTestsAsync
     [Fact]
     public async Task DraftsAndFuturePostsAreNotCounted()
     {
+        var future = DateTime.Now.AddDays(30);
+        // Months with a published post plus a draft
         await AddAsync(D(2025, 3, 1));
         await AddAsync(null);
-        await AddAsync(DateTime.Now.AddDays(30));
-        // Month holding only a draft and a future post
-        await AddAsync(D(2025, 4, 1).AddYears(5));
-        await AddAsync(DateTime.Now.AddDays(60));
+        await AddAsync(D(2025, 5, 1));
+        await AddAsync(null);
+        // Month holding only future-dated posts
+        await AddAsync(future);
+        await AddAsync(future.AddDays(40));
 
-        Assert.Equal(new[] { (2025, 3, 1) }, await MonthsAsync());
+        Assert.Equal(new[] { (2025, 5, 1), (2025, 3, 1) }, await MonthsAsync());
+    }
+
+    [Fact]
+    public async Task PublishedAndFuturePostInSameMonthCountsOnlyPublished()
+    {
+        var now = DateTime.Now;
+        var published = now.AddMinutes(-1);
+        await AddAsync(published);
+        await AddAsync(now.AddHours(1));
+
+        var months = await MonthsAsync();
+        // The future post is either in the same month (must not count) or the next one (must not be listed)
+        Assert.Equal(new[] { (published.Year, published.Month, 1) }, months);
+    }
+
+    [Fact]
+    public async Task SameMonthNumberInDifferentYearsIsGroupedSeparately()
+    {
+        await AddAsync(D(2025, 12));
+        await AddAsync(D(2024, 12));
+        await AddAsync(D(2024, 12, 20));
+
+        Assert.Equal(new[] { (2025, 12, 1), (2024, 12, 2) }, await MonthsAsync());
+    }
+
+    [Fact]
+    public async Task MonthBoundaryTimesGroupByStoredDate()
+    {
+        await AddAsync(new DateTime(2025, 6, 1, 0, 0, 0));
+        await AddAsync(new DateTime(2025, 5, 31, 23, 59, 59));
+
+        Assert.Equal(new[] { (2025, 6, 1), (2025, 5, 1) }, await MonthsAsync());
+    }
+
+    [Fact]
+    public async Task PostWithSeveralTagsCountsOnce()
+    {
+        var p = await AddAsync(D(2025, 12), "A", new[] { "x", "y" });
+        await AddAsync(D(2025, 12), "A", new[] { "x" });
+
+        Assert.Equal(new[] { (2025, 12, 2) }, await MonthsAsync(tagId: await TagIdAsync(p, "x")));
+        Assert.Equal(new[] { (2025, 12, 1) }, await MonthsAsync(tagId: await TagIdAsync(p, "y")));
     }
 
     [Fact]
