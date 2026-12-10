@@ -18,6 +18,7 @@ internal sealed class ArchiveService : IArchiveService
     private readonly IArchiveRepository _repo;
     private readonly IParamService _paramService;
     private readonly IPostService _postService;
+    private readonly IPageService _pageService;
 
     /// <summary>
     /// Default constructor.
@@ -25,8 +26,10 @@ internal sealed class ArchiveService : IArchiveService
     /// <param name="repo">The main repository</param>
     /// <param name="paramService">The param service</param>
     /// <param name="postService">The post service</param>
-    public ArchiveService(IArchiveRepository repo, IParamService paramService, IPostService postService)
+    /// <param name="pageService">The page service</param>
+    public ArchiveService(IArchiveRepository repo, IParamService paramService, IPostService postService, IPageService pageService)
     {
+        _pageService = pageService;
         _repo = repo;
         _paramService = paramService;
         _postService = postService;
@@ -119,5 +122,22 @@ internal sealed class ArchiveService : IArchiveService
             }
         }
         return model;
+    }
+
+    /// <summary>
+    /// Gets the months having published posts in the specified
+    /// archive, newest month first.
+    /// </summary>
+    /// <param name="archiveId">The unique archive page id</param>
+    /// <param name="categoryId">The optional category id</param>
+    /// <param name="tagId">The optional tag id</param>
+    /// <returns>The months with their post counts, or null if the archive doesn't exist</returns>
+    public async Task<IEnumerable<ArchiveMonth>> GetMonthsAsync(Guid archiveId, Guid? categoryId = null, Guid? tagId = null)
+    {
+        if (await _pageService.GetByIdAsync<PageInfo>(archiveId).ConfigureAwait(false) == null)
+        {
+            return null;
+        }
+        return await _repo.GetMonths(archiveId, categoryId, tagId).ConfigureAwait(false);
     }
 }

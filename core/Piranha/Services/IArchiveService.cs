@@ -45,4 +45,15 @@ public interface IArchiveService
     Task<PostArchive<T>> GetByIdAsync<T>(Guid archiveId, int? currentPage = 1,
         Guid? categoryId = null, Guid? tagId = null, int? year = null, int? month = null, int? pageSize = null)
         where T : Models.PostBase;
+
+    /// <summary>
+    /// Gets the months having published posts in the specified
+    /// archive, newest month first. Drafts and posts scheduled
+    /// for the future are not counted.
+    /// </summary>
+    /// <param name="archiveId">The unique archive page id</param>
+    /// <param name="categoryId">The optional category id</param>
+    /// <param name="tagId">The optional tag id</param>
+    /// <returns>The months with their post counts, or null if the archive doesn't exist</returns>
+    Task<IEnumerable<ArchiveMonth>> GetMonthsAsync(Guid archiveId, Guid? categoryId = null, Guid? tagId = null);
 }
