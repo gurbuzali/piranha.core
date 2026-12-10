@@ -56,6 +56,8 @@ public class CommentTests : BaseTestsAsync
     {
         using (var api = CreateApi())
         {
+            Piranha.App.Init(api);
+
             // Import content types
             new ContentTypeBuilder(api)
                 .AddType(typeof(BlogArchive))
