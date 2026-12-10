@@ -923,6 +923,9 @@ namespace Piranha.Data.EF.MySql.Migrations
                     b.Property<string>("Excerpt")
                         .HasColumnType("longtext CHARACTER SET utf8mb4");
 
+                    b.Property<DateTime?>("Expires")
+                        .HasColumnType("datetime(6)");
+
                     b.Property<DateTime>("LastModified")
                         .HasColumnType("datetime(6)");
 
