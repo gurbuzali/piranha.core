@@ -188,6 +188,7 @@ public class PostExpiryServiceTests : BaseTestsAsync
         {
             var stored = await api.Posts.GetByIdAsync<PostBase>(unpublished.Id);
             Assert.Null(stored.Published);
+            Assert.Equal(Now.AddDays(-4), stored.Expires);
             Assert.False(stored.IsPublished);
             Assert.Empty(await api.Posts.GetRelatedAsync<PostInfo>(a.Id));
             var archive = await api.Archives.GetByIdAsync<PostInfo>(BLOG_ID);
@@ -211,6 +212,86 @@ public class PostExpiryServiceTests : BaseTestsAsync
         {
             Assert.Equal("Original", (await api.Posts.GetByIdAsync<PostBase>(post.Id)).Title);
             Assert.Equal("Changed in draft", (await api.Posts.GetDraftByIdAsync<PostBase>(post.Id)).Title);
+        }
+    }
+
+    [Fact]
+    public async Task ClearingOrMovingExpiryBringsPostBackToArchiveAndRelated()
+    {
+        var a = await NewAsync("A", Now.AddDays(-1), null, "x");
+        var b = await NewAsync("B", Now.AddDays(-5), Now.AddDays(-2), "x");
+        await SaveAsync(a);
+        await SaveAsync(b);
+
+        using (var api = CreateApi())
+        {
+            Assert.Empty(await api.Posts.GetRelatedAsync<PostInfo>(a.Id));
+            Assert.Equal(1, (await api.Archives.GetByIdAsync<PostInfo>(BLOG_ID)).TotalPosts);
+        }
+
+        b.Expires = Now.AddDays(4);
+        await SaveAsync(b);
+        using (var api = CreateApi())
+        {
+            Assert.Equal(new[] { b.Id }, (await api.Posts.GetRelatedAsync<PostInfo>(a.Id)).Select(p => p.Id).ToArray());
+            Assert.Equal(2, (await api.Archives.GetByIdAsync<PostInfo>(BLOG_ID)).TotalPosts);
+        }
+
+        b.Expires = Now.AddDays(-1);
+        await SaveAsync(b);
+        b.Expires = null;
+        await SaveAsync(b);
+        using (var api = CreateApi())
+        {
+            Assert.Equal(new[] { b.Id }, (await api.Posts.GetRelatedAsync<PostInfo>(a.Id)).Select(p => p.Id).ToArray());
+            Assert.Equal(2, (await api.Archives.GetByIdAsync<PostInfo>(BLOG_ID)).TotalPosts);
+        }
+    }
+
+    [Fact]
+    public async Task ExpiredPostIsExcludedFromCategoryOnlyRelatedFallback()
+    {
+        var a = await NewAsync("A", Now.AddDays(-1), null);
+        var expired = await NewAsync("Expired", Now.AddDays(-5), Now.AddDays(-2));
+        var live = await NewAsync("Live", Now.AddDays(-6), null);
+        foreach (var p in new[] { a, expired, live })
+        {
+            await SaveAsync(p);
+        }
+
+        using (var api = CreateApi())
+        {
+            var related = (await api.Posts.GetRelatedAsync<PostInfo>(a.Id)).Select(p => p.Id).ToArray();
+            Assert.Equal(new[] { live.Id }, related);
+        }
+    }
+
+    [Fact]
+    public async Task EditingAnExpiredPostKeepsItExpiredAndSaves()
+    {
+        var post = await NewAsync("Original", Now.AddDays(-10), Now.AddDays(-1));
+        await SaveAsync(post);
+
+        post.Title = "Edited";
+        await SaveAsync(post);
+
+        using (var api = CreateApi())
+        {
+            var stored = await api.Posts.GetByIdAsync<PostBase>(post.Id);
+            Assert.Equal("Edited", stored.Title);
+            Assert.True(stored.IsExpired);
+        }
+    }
+
+    [Fact]
+    public async Task ExpiryEqualToAndBeforeNowCountsAsExpired()
+    {
+        var post = await NewAsync("Boundary", Now.AddDays(-2), DateTime.Now.AddMilliseconds(-1));
+        await SaveAsync(post);
+
+        using (var api = CreateApi())
+        {
+            Assert.True((await api.Posts.GetByIdAsync<PostBase>(post.Id)).IsExpired);
         }
     }
 }
