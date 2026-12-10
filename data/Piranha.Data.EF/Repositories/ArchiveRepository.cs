@@ -45,6 +45,22 @@ internal class ArchiveRepository : IArchiveRepository
             .ConfigureAwait(false);
     }
 
+    public async Task<IEnumerable<Models.ArchiveMonth>> GetMonths(Guid archiveId, Guid? categoryId = null, Guid? tagId = null)
+    {
+        return await GetQuery(archiveId, categoryId, tagId)
+            .GroupBy(p => new { p.Published.Value.Year, p.Published.Value.Month })
+            .Select(g => new Models.ArchiveMonth
+            {
+                Year = g.Key.Year,
+                Month = g.Key.Month,
+                PostCount = g.Count()
+            })
+            .OrderByDescending(m => m.Year)
+            .ThenByDescending(m => m.Month)
+            .ToListAsync()
+            .ConfigureAwait(false);
+    }
+
     private IQueryable<Data.Post> GetQuery(Guid archiveId, Guid? categoryId = null, Guid? tagId = null, int? year = null, int? month = null)
     {
         // Build the query.

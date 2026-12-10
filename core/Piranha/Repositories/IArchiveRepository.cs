@@ -37,4 +37,14 @@ public interface IArchiveRepository
     /// <param name="month">The optional month</param>
     /// <returns>The matching posts</returns>
     Task<IEnumerable<Guid>> GetPosts(Guid archiveId, int pageSize, int currentPage, Guid? categoryId = null, Guid? tagId = null, int? year = null, int? month = null);
+
+    /// <summary>
+    /// Gets the months having published posts in the archive,
+    /// newest month first.
+    /// </summary>
+    /// <param name="archiveId">The archive id</param>
+    /// <param name="categoryId">The optional category id</param>
+    /// <param name="tagId">The optional tag id</param>
+    /// <returns>The months with their post counts</returns>
+    Task<IEnumerable<Models.ArchiveMonth>> GetMonths(Guid archiveId, Guid? categoryId = null, Guid? tagId = null);
 }
