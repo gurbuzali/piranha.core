@@ -34,4 +34,15 @@ public abstract class PostBase : RoutedContentBase, ICategorizedContent, ITagged
     /// Gets/sets the available tags.
     /// </summary>
     public IList<Taxonomy> Tags { get; set; } = new List<Taxonomy>();
+
+    /// <summary>
+    /// Gets/sets the optional expiry date. From this moment the post
+    /// is no longer visible on the public site.
+    /// </summary>
+    public DateTime? Expires { get; set; }
+
+    /// <summary>
+    /// Gets if the post has expired.
+    /// </summary>
+    public bool IsExpired => Expires.HasValue && Expires.Value <= DateTime.Now;
 }
