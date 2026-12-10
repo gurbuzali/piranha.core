@@ -281,6 +281,54 @@ internal sealed class PostService : IPostService
     }
 
     /// <summary>
+    /// Gets published posts from the same blog that are related to the
+    /// post with the specified id.
+    /// </summary>
+    /// <param name="id">The post id</param>
+    /// <param name="count">The number of posts to return, default 3, max 10</param>
+    /// <returns>The related posts, or null if the post does not exist</returns>
+    public async Task<IEnumerable<PostInfo>> GetRelatedAsync(Guid id, int count = 3)
+    {
+        var post = await GetByIdAsync<PostInfo>(id).ConfigureAwait(false);
+
+        if (post == null)
+        {
+            return null;
+        }
+
+        count = Math.Min(Math.Max(count, 1), 10);
+
+        var now = DateTime.Now;
+        var candidates = (await GetAllAsync<PostInfo>(post.BlogId).ConfigureAwait(false))
+            .Where(p => p.Id != post.Id && p.Published.HasValue && p.Published.Value <= now);
+
+        if (post.Tags.Count > 0)
+        {
+            var tagIds = post.Tags.Select(t => t.Id).ToHashSet();
+
+            return candidates
+                .Select(p => new { Post = p, Shared = p.Tags.Select(t => t.Id).Distinct().Count(tagIds.Contains) })
+                .Where(x => x.Shared > 0)
+                .OrderByDescending(x => x.Shared)
+                .ThenByDescending(x => x.Post.Published)
+                .Take(count)
+                .Select(x => x.Post)
+                .ToList();
+        }
+
+        if (post.Category == null)
+        {
+            return new List<PostInfo>();
+        }
+
+        return candidates
+            .Where(p => p.Category != null && p.Category.Id == post.Category.Id)
+            .OrderByDescending(p => p.Published)
+            .Take(count)
+            .ToList();
+    }
+
+    /// <summary>
     /// Gets the post model with the specified slug.
     /// </summary>
     /// <param name="blog">The unique blog slug</param>

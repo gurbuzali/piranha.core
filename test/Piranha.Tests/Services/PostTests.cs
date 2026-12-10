@@ -249,6 +249,69 @@ public class PostTests : BaseTestsAsync
         }
     }
 
+    private static async Task<MyPost> AddRelatedPostAsync(IApi api, Guid blogId, string title, string category,
+        DateTime? published, params string[] tags)
+    {
+        var post = await MyPost.CreateAsync(api, "MyPost");
+        post.BlogId = blogId;
+        post.Category = category;
+        foreach (var tag in tags)
+        {
+            post.Tags.Add(tag);
+        }
+        post.Title = title;
+        post.Published = published;
+        await api.Posts.SaveAsync(post);
+        return post;
+    }
+
+    [Fact]
+    public async Task GetRelatedRanksBySharedTagsThenDate()
+    {
+        using (var api = CreateApi())
+        {
+            var now = DateTime.Now;
+            var source = await AddRelatedPostAsync(api, BLOG_ID, "Rel source", "RelCat", now.AddDays(-1), "rela", "relb");
+            var one = await AddRelatedPostAsync(api, BLOG_ID, "Rel one", "RelCat", now.AddDays(-2), "rela");
+            var oneOld = await AddRelatedPostAsync(api, BLOG_ID, "Rel one old", "RelCat", now.AddDays(-5), "relb");
+            var two = await AddRelatedPostAsync(api, BLOG_ID, "Rel two", "RelCat", now.AddDays(-9), "rela", "relb");
+            await AddRelatedPostAsync(api, BLOG_ID, "Rel draft", "RelCat", null, "rela", "relb");
+            await AddRelatedPostAsync(api, BLOG_ID, "Rel future", "RelCat", now.AddDays(3), "rela", "relb");
+            await AddRelatedPostAsync(api, BLOG_ID, "Rel untagged", "RelCat", now.AddDays(-1));
+
+            var related = (await api.Posts.GetRelatedAsync(source.Id)).ToList();
+
+            Assert.Equal(new[] { two.Id, one.Id, oneOld.Id }, related.Select(p => p.Id));
+            Assert.Single(await api.Posts.GetRelatedAsync(source.Id, 1));
+        }
+    }
+
+    [Fact]
+    public async Task GetRelatedFallsBackToCategory()
+    {
+        using (var api = CreateApi())
+        {
+            var now = DateTime.Now;
+            var source = await AddRelatedPostAsync(api, BLOG_ID, "Cat source", "FallbackCat", now.AddDays(-1));
+            var older = await AddRelatedPostAsync(api, BLOG_ID, "Cat older", "FallbackCat", now.AddDays(-4), "sometag");
+            var newer = await AddRelatedPostAsync(api, BLOG_ID, "Cat newer", "FallbackCat", now.AddDays(-2));
+            await AddRelatedPostAsync(api, BLOG_ID, "Cat other", "OtherCat", now.AddDays(-2));
+
+            var related = (await api.Posts.GetRelatedAsync(source.Id)).ToList();
+
+            Assert.Equal(new[] { newer.Id, older.Id }, related.Select(p => p.Id));
+        }
+    }
+
+    [Fact]
+    public async Task GetRelatedUnknownPostReturnsNull()
+    {
+        using (var api = CreateApi())
+        {
+            Assert.Null(await api.Posts.GetRelatedAsync(Guid.NewGuid()));
+        }
+    }
+
     [Fact]
     public async Task GetNoneById()
     {
