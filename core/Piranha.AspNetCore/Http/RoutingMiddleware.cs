@@ -239,8 +239,8 @@ public class RoutingMiddleware : MiddlewareBase
                 {
                     App.PostTypes.GetById(post.TypeId);
 
-                    // Only cache published posts
-                    if (post.IsPublished)
+                    // Only cache published, non-expired posts
+                    if (post.IsPublished && !post.IsExpired)
                     {
                         service.CurrentPost = post;
                     }

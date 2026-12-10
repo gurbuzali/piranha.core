@@ -173,8 +173,8 @@ public class ModelLoader : IModelLoader
 
             if (model != null)
             {
-                // Make sure the page is published
-                if (!model.Published.HasValue || model.Published.Value > DateTime.Now)
+                // Make sure the post is published and not expired
+                if (!model.Published.HasValue || model.Published.Value > DateTime.Now || model.IsExpired)
                 {
                     // No published version exists
                     return null;
