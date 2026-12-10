@@ -114,7 +114,7 @@ public class SitemapMiddleware : MiddlewareBase
             var posts = await api.Posts.GetAllAsync(item.Id);
             foreach (var post in posts)
             {
-                if (post.MetaIndex && post.Published.HasValue && post.Published.Value <= DateTime.Now)
+                if (post.MetaIndex && post.Published.HasValue && post.Published.Value <= DateTime.Now && !post.IsExpired)
                 {
                     urls.Add(new Url
                     {
