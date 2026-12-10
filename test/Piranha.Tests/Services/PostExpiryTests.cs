@@ -8,7 +8,11 @@
  *
  */
 
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.DependencyInjection;
+using Piranha.Data.EF.SQLite;
 using Xunit;
 using Piranha.AttributeBuilder;
 using Piranha.Models;
@@ -140,5 +144,101 @@ public class PostExpiryTests : BaseTestsAsync
 
         post.Expires = null;
         Assert.False(post.IsExpired);
+    }
+
+    [Fact]
+    public async Task UpgradingAnExistingDatabaseKeepsPostsAndGivesThemNoExpiry()
+    {
+        var file = Path.Combine(Path.GetTempPath(), "piranha.expiry-upgrade." + Guid.NewGuid() + ".db");
+        var options = new DbContextOptionsBuilder<SQLiteDb>().UseSqlite("Filename=" + file).Options;
+        var id = Guid.NewGuid().ToString().ToUpperInvariant();
+
+        try
+        {
+            using (var db = new SQLiteDb(options))
+            {
+                var migrator = db.GetService<IMigrator>();
+                var migrations = db.Database.GetMigrations().ToList();
+                var index = migrations.FindIndex(m => m.EndsWith("_AddPostExpires"));
+                Assert.True(index > 0, "AddPostExpires migration not found");
+
+                // The schema as an existing installation has it, before this feature
+                await migrator.MigrateAsync(migrations[index - 1]);
+                var conn = db.Database.GetDbConnection();
+                await conn.OpenAsync();
+
+                using (var cmd = conn.CreateCommand())
+                {
+                    cmd.CommandText = "PRAGMA table_info('Piranha_Posts')";
+                    using var r = await cmd.ExecuteReaderAsync();
+                    while (await r.ReadAsync())
+                    {
+                        Assert.NotEqual("Expires", r.GetString(1));
+                    }
+                }
+
+                // Insert a post as the old schema allows, parent rows are not needed
+                var columns = new List<(string Name, string Type)>();
+                using (var cmd = conn.CreateCommand())
+                {
+                    cmd.CommandText = "PRAGMA table_info('Piranha_Posts')";
+                    using var r = await cmd.ExecuteReaderAsync();
+                    while (await r.ReadAsync())
+                    {
+                        if (r.GetInt32(3) == 1 && r.IsDBNull(4))
+                        {
+                            columns.Add((r.GetString(1), r.GetString(2)));
+                        }
+                    }
+                }
+                using (var cmd = conn.CreateCommand())
+                {
+                    cmd.CommandText = "PRAGMA foreign_keys = OFF";
+                    await cmd.ExecuteNonQueryAsync();
+                }
+                using (var cmd = conn.CreateCommand())
+                {
+                    string Value(string name, string type) =>
+                        name == "Id" ? "'" + id + "'" :
+                        type.ToUpperInvariant() == "INTEGER" ? "0" :
+                        name == "Created" || name == "LastModified" ? "'2020-01-01 00:00:00'" :
+                        name.EndsWith("Id") ? "'" + Guid.NewGuid() + "'" :
+                        "'upgrade-test'";
+                    cmd.CommandText = "INSERT INTO Piranha_Posts (" + string.Join(",", columns.Select(c => c.Name)) +
+                        ") VALUES (" + string.Join(",", columns.Select(c => Value(c.Name, c.Type))) + ")";
+                    await cmd.ExecuteNonQueryAsync();
+                }
+
+                // Upgrade to the latest schema
+                await migrator.MigrateAsync();
+                Assert.Empty(await db.Database.GetPendingMigrationsAsync());
+            }
+
+            using (var db = new SQLiteDb(options))
+            {
+                var post = await db.Posts.SingleAsync(p => p.Id == Guid.Parse(id));
+                Assert.Null(post.Expires);
+
+                var expires = new DateTime(2031, 12, 24, 18, 30, 15, 123);
+                post.Expires = expires;
+                await db.SaveChangesAsync();
+            }
+
+            using (var db = new SQLiteDb(options))
+            {
+                var post = await db.Posts.SingleAsync(p => p.Id == Guid.Parse(id));
+                Assert.Equal(new DateTime(2031, 12, 24, 18, 30, 15, 123), post.Expires);
+            }
+        }
+        finally
+        {
+            SqliteConnectionCleanup();
+            File.Delete(file);
+        }
+    }
+
+    private static void SqliteConnectionCleanup()
+    {
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
     }
 }
