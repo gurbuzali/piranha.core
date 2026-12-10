@@ -8,6 +8,8 @@
  *
  */
 
+using Piranha.Models;
+
 namespace Piranha.Repositories;
 
 public interface IArchiveRepository
@@ -37,4 +39,14 @@ public interface IArchiveRepository
     /// <param name="month">The optional month</param>
     /// <returns>The matching posts</returns>
     Task<IEnumerable<Guid>> GetPosts(Guid archiveId, int pageSize, int currentPage, Guid? categoryId = null, Guid? tagId = null, int? year = null, int? month = null);
+
+    /// <summary>
+    /// Gets the months having published posts in the specified
+    /// archive, newest first, with the number of posts in each.
+    /// </summary>
+    /// <param name="archiveId">The archive id</param>
+    /// <param name="categoryId">The optional category id</param>
+    /// <param name="tagId">The optional tag id</param>
+    /// <returns>The months</returns>
+    Task<IEnumerable<ArchiveMonth>> GetMonths(Guid archiveId, Guid? categoryId = null, Guid? tagId = null);
 }
