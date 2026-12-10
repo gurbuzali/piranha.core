@@ -25,6 +25,7 @@ public class PostListModel
         public string Status { get; set; }
         public string EditUrl { get; set; }
         public bool isScheduled { get; set; }
+        public bool isExpired { get; set; }
     }
 
     public class PostTypeItem

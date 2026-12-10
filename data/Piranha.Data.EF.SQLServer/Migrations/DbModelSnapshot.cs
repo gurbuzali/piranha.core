@@ -924,6 +924,9 @@ namespace Piranha.Data.EF.SQLServer.Migrations
                     b.Property<string>("Excerpt")
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<DateTime?>("Expires")
+                        .HasColumnType("datetime2");
+
                     b.Property<DateTime>("LastModified")
                         .HasColumnType("datetime2");
 

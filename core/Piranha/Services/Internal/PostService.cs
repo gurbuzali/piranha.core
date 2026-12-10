@@ -317,7 +317,7 @@ internal sealed class PostService : IPostService
         }
 
         var candidates = (await GetAllAsync<T>(post.BlogId).ConfigureAwait(false))
-            .Where(p => p.Id != post.Id && IsPublished(p));
+            .Where(p => p.Id != post.Id && IsVisible(p));
 
         if (tagIds.Count > 0)
         {
@@ -777,6 +777,12 @@ internal sealed class PostService : IPostService
             throw new ValidationException("The Category field is required");
         }
 
+        // Ensure the expiry date is after the published date
+        if (model.Published.HasValue && model.Expires.HasValue && model.Expires.Value <= model.Published.Value)
+        {
+            throw new ValidationException("The expiry date must be after the published date");
+        }
+
         // Call hooks & save
         App.Hooks.OnBeforeSave<PostBase>(model);
 
@@ -1074,6 +1080,16 @@ internal sealed class PostService : IPostService
     private bool IsPublished(PostBase model)
     {
         return model != null && model.Published.HasValue && model.Published.Value <= DateTime.Now;
+    }
+
+    /// <summary>
+    /// Checks if the given post is published and has not expired.
+    /// </summary>
+    /// <param name="model">The posts model</param>
+    /// <returns>If the post is visible on the public site</returns>
+    private bool IsVisible(PostBase model)
+    {
+        return IsPublished(model) && !model.IsExpired;
     }
 
     /// <summary>

@@ -82,6 +82,22 @@
                             <div class="col"></div>
                         </div>
                     </div>
+                    <div class="form-group">
+                        <label>@Localizer.General["Expiry date"]</label>
+                        <div class="row">
+                            <div class="col">
+                                <datepicker v-model="expiresDate" :format="'yyyy-MM-dd'" :monday-first="true" :typeable="true" :clear-button="true" :bootstrap-styling="true"></datepicker>
+                            </div>
+                            <div class="col">
+                                <div class="input-group">
+                                    <input class="form-control" type="time" v-model="expiresTime">
+                                    <div class="input-group-append">
+                                        <span class="input-group-text"><i class="fas fa-clock"></i></span>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
                     <div class="form-group" v-if="useExcerpt">
                         <label>@Localizer.Content["Excerpt"]</label>
                         <div v-if="useHtmlExcerpt" class="block text-block ingress" :class="{ empty: isExcerptEmpty }">

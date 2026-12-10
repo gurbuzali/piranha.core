@@ -64,6 +64,11 @@ public sealed class Post : RoutedContentBase<PostField>
     public int CloseCommentsAfterDays { get; set; }
 
     /// <summary>
+    /// Gets/sets the optional expiry date.
+    /// </summary>
+    public DateTime? Expires { get; set; }
+
+    /// <summary>
     /// Gets/sets the associated post type.
     /// </summary>
     public PostType PostType { get; set; }

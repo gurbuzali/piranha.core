@@ -50,7 +50,8 @@ internal class ArchiveRepository : IArchiveRepository
         // Build the query.
         var now = DateTime.Now;
         var query = _db.Posts
-            .Where(p => p.BlogId == archiveId && p.Published <= now);
+            .Where(p => p.BlogId == archiveId && p.Published <= now
+                && (p.Expires == null || p.Expires > now));
 
         if (categoryId.HasValue)
         {

@@ -171,6 +171,7 @@ internal static class DataModelMapper
         target.BlogId = source.BlogId;
         target.Category = source.Category != null ? ToTaxonomy(source.Category) : null;
         target.Tags = source.Tags.Select(ToTaxonomy).ToList();
+        target.Expires = source.Expires;
     }
 
     private static void Map(Models.PostBase source, Data.Post target)
@@ -179,6 +180,7 @@ internal static class DataModelMapper
 
         target.PostTypeId = source.TypeId;
         target.BlogId = source.BlogId;
+        target.Expires = source.Expires;
         if (source.Category != null)
         {
             target.CategoryId = source.Category.Id;

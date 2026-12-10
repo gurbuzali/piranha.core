@@ -174,6 +174,12 @@
   <data name="Save" xml:space="preserve">
     <value>Save</value>
   </data>
+  <data name="Expired" xml:space="preserve">
+    <value>Expired</value>
+  </data>
+  <data name="Expiry date" xml:space="preserve">
+    <value>Expiry date</value>
+  </data>
   <data name="Scheduled" xml:space="preserve">
     <value>Scheduled</value>
   </data>

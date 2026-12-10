@@ -925,6 +925,9 @@ namespace Piranha.Data.EF.PostgreSql
                     b.Property<string>("Excerpt")
                         .HasColumnType("text");
 
+                    b.Property<DateTime?>("Expires")
+                        .HasColumnType("timestamp without time zone");
+
                     b.Property<DateTime>("LastModified")
                         .HasColumnType("timestamp without time zone");
 
