@@ -144,7 +144,7 @@ public sealed class Api : IApi, IDisposable
         Media = new MediaService(mediaRepository, Params, storage, processor, cache);
         Pages = new PageService(pageRepository, contentFactory, Sites, Params, Media, cache, search);
         Posts = new PostService(postRepository, contentFactory, Sites, Pages, Params, Media, cache, search);
-        Archives = new ArchiveService(archiveRepository, Params, Posts);
+        Archives = new ArchiveService(archiveRepository, Params, Posts, Pages);
     }
 
     /// <summary>
