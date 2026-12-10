@@ -9,6 +9,7 @@
  */
 
 using Microsoft.EntityFrameworkCore;
+using Piranha.Models;
 
 namespace Piranha.Repositories;
 
@@ -41,6 +42,17 @@ internal class ArchiveRepository : IArchiveRepository
             .Skip((currentPage - 1) * pageSize)
             .Take(pageSize)
             .Select(p => p.Id)
+            .ToListAsync()
+            .ConfigureAwait(false);
+    }
+
+    public async Task<IEnumerable<ArchiveMonth>> GetMonths(Guid archiveId, Guid? categoryId = null, Guid? tagId = null)
+    {
+        return await GetQuery(archiveId, categoryId, tagId)
+            .GroupBy(p => new { p.Published.Value.Year, p.Published.Value.Month })
+            .Select(g => new ArchiveMonth { Year = g.Key.Year, Month = g.Key.Month, Count = g.Count() })
+            .OrderByDescending(m => m.Year)
+            .ThenByDescending(m => m.Month)
             .ToListAsync()
             .ConfigureAwait(false);
     }

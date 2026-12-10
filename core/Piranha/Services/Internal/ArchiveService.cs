@@ -18,6 +18,8 @@ internal sealed class ArchiveService : IArchiveService
     private readonly IArchiveRepository _repo;
     private readonly IParamService _paramService;
     private readonly IPostService _postService;
+    private readonly IPageService _pageService;
+    private readonly IPageTypeService _pageTypeService;
 
     /// <summary>
     /// Default constructor.
@@ -25,8 +27,13 @@ internal sealed class ArchiveService : IArchiveService
     /// <param name="repo">The main repository</param>
     /// <param name="paramService">The param service</param>
     /// <param name="postService">The post service</param>
-    public ArchiveService(IArchiveRepository repo, IParamService paramService, IPostService postService)
+    /// <param name="pageService">The page service</param>
+    /// <param name="pageTypeService">The page type service</param>
+    public ArchiveService(IArchiveRepository repo, IParamService paramService, IPostService postService,
+        IPageService pageService, IPageTypeService pageTypeService)
     {
+        _pageService = pageService;
+        _pageTypeService = pageTypeService;
         _repo = repo;
         _paramService = paramService;
         _postService = postService;
@@ -119,5 +126,28 @@ internal sealed class ArchiveService : IArchiveService
             }
         }
         return model;
+    }
+
+    /// <summary>
+    /// Gets the months having published posts in the specified archive,
+    /// newest first, with the number of published posts in each.
+    /// </summary>
+    /// <param name="archiveId">The unique archive page id</param>
+    /// <param name="categoryId">The optional category id</param>
+    /// <param name="tagId">The optional tag id</param>
+    /// <returns>The months, or null if the archive does not exist</returns>
+    public async Task<IEnumerable<ArchiveMonth>> GetMonthsAsync(Guid archiveId, Guid? categoryId = null, Guid? tagId = null)
+    {
+        var page = await _pageService.GetByIdAsync<PageInfo>(archiveId).ConfigureAwait(false);
+        if (page == null)
+        {
+            return null;
+        }
+        var type = await _pageTypeService.GetByIdAsync(page.TypeId).ConfigureAwait(false);
+        if (type == null || !type.IsArchive)
+        {
+            return null;
+        }
+        return await _repo.GetMonths(archiveId, categoryId, tagId).ConfigureAwait(false);
     }
 }
