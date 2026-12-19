@@ -33,6 +33,24 @@ public class PostApiController : Controller
     }
 
     /// <summary>
+    /// Gets the previous and next visible post info models in the same archive.
+    /// </summary>
+    [HttpGet]
+    [Route("adjacent/{id:Guid}")]
+    public virtual async Task<IActionResult> GetAdjacent(Guid id)
+    {
+        if (!Module.AllowAnonymousAccess && !(await _auth.AuthorizeAsync(User, Permissions.Posts)).Succeeded)
+        {
+            return Unauthorized();
+        }
+
+        var hidden = await App.Permissions.GetHiddenPermissionsAsync(async permission =>
+            (await _auth.AuthorizeAsync(User, permission)).Succeeded);
+        var adjacent = await _api.Posts.GetAdjacentAsync(id, hidden);
+        return adjacent == null ? NotFound() : Json(adjacent);
+    }
+
+    /// <summary>
     /// Gets the full post model for the post with
     /// the specified id.
     /// </summary>

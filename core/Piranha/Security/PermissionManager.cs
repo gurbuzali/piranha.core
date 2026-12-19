@@ -70,6 +70,22 @@ public class PermissionManager
     }
 
     /// <summary>
+    /// Gets the public permissions denied by the caller's authorization check.
+    /// </summary>
+    public async Task<string[]> GetHiddenPermissionsAsync(Func<string, Task<bool>> isAuthorized)
+    {
+        var hidden = new List<string>();
+        foreach (var permission in GetPublicPermissions())
+        {
+            if (!await isAuthorized(permission.Name).ConfigureAwait(false))
+            {
+                hidden.Add(permission.Name);
+            }
+        }
+        return hidden.ToArray();
+    }
+
+    /// <summary>
     /// Gets all of available permissions that is not internal.
     /// </summary>
     /// <returns>The available permissions</returns>

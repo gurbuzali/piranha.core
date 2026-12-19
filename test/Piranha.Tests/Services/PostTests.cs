@@ -9,6 +9,10 @@
  */
 
 using System.ComponentModel.DataAnnotations;
+using System.Security.Claims;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.DependencyInjection;
@@ -235,6 +239,149 @@ public class PostTests : BaseTestsAsync
             }
 
             await api.Sites.DeleteAsync(SITE_ID);
+        }
+    }
+
+    private async Task<MyPost> AddPostAsync(IApi api, string title, DateTime published,
+        Guid? blogId = null, string permission = null, bool draft = false)
+    {
+        var post = await MyPost.CreateAsync(api);
+        post.BlogId = blogId ?? BLOG_ID;
+        post.Category = "My category";
+        post.Title = title;
+        post.Published = published;
+        post.Blocks.Add(new Extend.Blocks.TextBlock { Body = title });
+        if (permission != null)
+        {
+            post.Permissions.Add(permission);
+        }
+        if (draft)
+        {
+            await api.Posts.SaveDraftAsync(post);
+        }
+        else
+        {
+            await api.Posts.SaveAsync(post);
+        }
+        return post;
+    }
+
+    [Fact]
+    public async Task AdjacentPostsStayInArchiveAndSkipUnpublishedPosts()
+    {
+        using var api = CreateApi();
+        var date = DateTime.Today.AddDays(-10);
+        var newest = await AddPostAsync(api, "Newest", date.AddDays(4));
+        var oldest = await AddPostAsync(api, "Oldest", date);
+        var middle = await AddPostAsync(api, "Middle", date.AddDays(2));
+        await AddPostAsync(api, "Scheduled", DateTime.Today.AddDays(2));
+        await AddPostAsync(api, "Draft", date.AddDays(3), draft: true);
+
+        var other = await BlogPage.CreateAsync(api);
+        other.SiteId = SITE_ID;
+        other.Title = "Other archive";
+        await api.Pages.SaveAsync(other);
+        var foreign = await AddPostAsync(api, "Other post", date.AddDays(1), other.Id);
+        try
+        {
+            var first = await api.Posts.GetAdjacentAsync(oldest.Id);
+            Assert.Null(first.Previous);
+            Assert.Equal(middle.Id, first.Next.Id);
+
+            var neighbours = await api.Posts.GetAdjacentAsync(middle.Id);
+            Assert.Equal(oldest.Id, neighbours.Previous.Id);
+            Assert.Equal(newest.Id, neighbours.Next.Id);
+            Assert.Equal($"/blog/{newest.Slug}", neighbours.Next.Permalink);
+
+            var last = await api.Posts.GetAdjacentAsync(newest.Id);
+            Assert.Equal(middle.Id, last.Previous.Id);
+            Assert.Null(last.Next);
+
+            var single = await api.Posts.GetAdjacentAsync(foreign.Id);
+            Assert.Null(single.Previous);
+            Assert.Null(single.Next);
+        }
+        finally
+        {
+            await api.Posts.DeleteAsync(foreign);
+            await api.Pages.DeleteAsync(other.Id);
+        }
+    }
+
+    [Fact]
+    public async Task AdjacentPostsWalkEqualDatesInIdOrder()
+    {
+        using var api = CreateApi();
+        var date = DateTime.Today.AddDays(-1);
+        var posts = new[]
+        {
+            await AddPostAsync(api, "Alpha", date),
+            await AddPostAsync(api, "Beta", date),
+            await AddPostAsync(api, "Gamma", date)
+        };
+        var ids = posts.Select(p => p.Id).OrderBy(id => id).ToArray();
+        var first = await api.Posts.GetAdjacentAsync(ids[0]);
+        Assert.Null(first.Previous);
+        Assert.Equal(ids[1], first.Next.Id);
+        var middle = await api.Posts.GetAdjacentAsync(first.Next.Id);
+        Assert.Equal(ids[0], middle.Previous.Id);
+        Assert.Equal(ids[2], middle.Next.Id);
+        var last = await api.Posts.GetAdjacentAsync(middle.Next.Id);
+        Assert.Equal(ids[1], last.Previous.Id);
+        Assert.Null(last.Next);
+    }
+
+    [Fact]
+    public async Task AdjacentEndpointChecksAccessAndSkipsHiddenPosts()
+    {
+        using var api = CreateApi();
+        var date = DateTime.Today.AddDays(-5);
+        var permission = new Security.PermissionItem { Name = "AdjacentMembers" };
+        var first = await AddPostAsync(api, "First", date);
+        var restricted = await AddPostAsync(api, "Restricted", date.AddDays(1), permission: permission.Name);
+        var last = await AddPostAsync(api, "Last", date.AddDays(2));
+        var draft = await AddPostAsync(api, "Draft", date, draft: true);
+        var scheduled = await AddPostAsync(api, "Scheduled", DateTime.Today.AddDays(1));
+
+        using var services = new ServiceCollection()
+            .AddLogging()
+            .AddAuthorizationCore(options =>
+            {
+                options.AddPolicy(WebApi.Permissions.Posts, p => p.RequireClaim("ReadPosts"));
+                options.AddPolicy(permission.Name, p => p.RequireClaim(permission.Name));
+            })
+            .BuildServiceProvider();
+        var controller = new WebApi.PostApiController(api, services.GetRequiredService<IAuthorizationService>())
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
+        };
+        Piranha.App.Permissions["App"].Add(permission);
+        try
+        {
+            Assert.IsType<UnauthorizedResult>(await controller.GetAdjacent(first.Id));
+            var identity = new ClaimsIdentity();
+            identity.AddClaim(new Claim("ReadPosts", "true"));
+            controller.HttpContext.User = new ClaimsPrincipal(identity);
+            foreach (var id in new[] { Guid.NewGuid(), POST_1_ID, draft.Id, scheduled.Id, restricted.Id })
+            {
+                Assert.IsType<NotFoundResult>(await controller.GetAdjacent(id));
+            }
+
+            var response = Assert.IsType<JsonResult>(await controller.GetAdjacent(first.Id));
+            var adjacent = Assert.IsType<AdjacentPosts>(response.Value);
+            Assert.Null(adjacent.Previous);
+            Assert.Equal(last.Id, adjacent.Next.Id);
+            Assert.Empty(adjacent.Next.Blocks);
+            var reverse = await api.Posts.GetAdjacentAsync(last.Id, new[] { permission.Name });
+            Assert.Equal(first.Id, reverse.Previous.Id);
+
+            identity.AddClaim(new Claim(permission.Name, "true"));
+            response = Assert.IsType<JsonResult>(await controller.GetAdjacent(first.Id));
+            Assert.Equal(restricted.Id, Assert.IsType<AdjacentPosts>(response.Value).Next.Id);
+        }
+        finally
+        {
+            Piranha.App.Permissions["App"].Remove(permission);
         }
     }
 

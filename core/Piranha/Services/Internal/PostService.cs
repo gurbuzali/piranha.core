@@ -81,6 +81,24 @@ internal sealed class PostService : IPostService
         return null;
     }
 
+    /// <inheritdoc />
+    public async Task<AdjacentPosts> GetAdjacentAsync(Guid id, string[] hiddenPermissions = null)
+    {
+        var ids = await _repo.GetAdjacent(id, hiddenPermissions).ConfigureAwait(false);
+        if (!ids.HasValue)
+        {
+            return null;
+        }
+
+        var (previous, next) = ids.Value;
+        var pages = new List<PageInfo>();
+        return new AdjacentPosts
+        {
+            Previous = previous.HasValue ? await GetByIdAsync<PostInfo>(previous.Value, pages).ConfigureAwait(false) : null,
+            Next = next.HasValue ? await GetByIdAsync<PostInfo>(next.Value, pages).ConfigureAwait(false) : null
+        };
+    }
+
     /// <summary>
     /// Gets the available posts for the specified blog.
     /// </summary>

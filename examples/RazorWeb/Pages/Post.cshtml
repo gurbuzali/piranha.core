@@ -1,9 +1,13 @@
 @page
+@using Microsoft.AspNetCore.Authorization
 @model SinglePostWithComments<StandardPost>
 @{
     ViewData["Title"] = !string.IsNullOrEmpty(Model.Data.MetaTitle) ? Model.Data.MetaTitle : Model.Data.Title;
     var hasImage = Model.Data.PrimaryImage.HasValue;
     var archive = await WebApp.Api.Pages.GetByIdAsync(Model.Data.BlogId);
+    var hidden = await Piranha.App.Permissions.GetHiddenPermissionsAsync(async permission =>
+        (await Auth.AuthorizeAsync(User, permission)).Succeeded);
+    var adjacent = await WebApp.Api.Posts.GetAdjacentAsync(Model.Data.Id, hidden);
 }
 @section head {
     @WebApp.MetaTags(Model.Data)
@@ -97,5 +101,18 @@
             }
             @Html.DisplayFor(m => m.Comments)
         </div>
+    }
+    @if (adjacent?.Previous != null || adjacent?.Next != null)
+    {
+        <nav class="container d-flex mb-5" aria-label="Post navigation">
+            @if (adjacent.Previous != null)
+            {
+                <a rel="prev" href="@adjacent.Previous.Permalink">Previous: @adjacent.Previous.Title</a>
+            }
+            @if (adjacent.Next != null)
+            {
+                <a rel="next" class="ml-auto" href="@adjacent.Next.Permalink">Next: @adjacent.Next.Title</a>
+            }
+        </nav>
     }
 </main>

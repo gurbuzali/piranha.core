@@ -31,6 +31,43 @@ internal class PostRepository : IPostRepository
         _contentService = factory.CreatePostService();
     }
 
+    /// <inheritdoc />
+    public async Task<(Guid? Previous, Guid? Next)?> GetAdjacent(Guid id, string[] hiddenPermissions = null)
+    {
+        var now = DateTime.Now;
+        var visible = _db.Posts.AsNoTracking()
+            .Where(p => p.Published.HasValue && p.Published <= now);
+
+        if (hiddenPermissions != null && hiddenPermissions.Length > 0)
+        {
+            visible = visible.Where(p => !p.Permissions.Any(x => hiddenPermissions.Contains(x.Permission)));
+        }
+
+        // Keep both comparisons in SQL so the provider uses the same id order for filtering and sorting.
+        var result = await visible.Where(p => p.Id == id)
+            .Select(current => new
+            {
+                Previous = visible
+                    .Where(p => p.BlogId == current.BlogId && (p.Published < current.Published ||
+                        (p.Published == current.Published && p.Id.CompareTo(current.Id) < 0)))
+                    .OrderByDescending(p => p.Published)
+                    .ThenByDescending(p => p.Id)
+                    .Select(p => (Guid?)p.Id)
+                    .FirstOrDefault(),
+                Next = visible
+                    .Where(p => p.BlogId == current.BlogId && (p.Published > current.Published ||
+                        (p.Published == current.Published && p.Id.CompareTo(current.Id) > 0)))
+                    .OrderBy(p => p.Published)
+                    .ThenBy(p => p.Id)
+                    .Select(p => (Guid?)p.Id)
+                    .FirstOrDefault()
+            })
+            .FirstOrDefaultAsync()
+            .ConfigureAwait(false);
+
+        return result == null ? null : (result.Previous, result.Next);
+    }
+
     /// <summary>
     /// Gets the available posts for the specified archive.
     /// </summary>

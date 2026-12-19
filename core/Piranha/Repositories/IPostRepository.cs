@@ -15,6 +15,14 @@ namespace Piranha.Repositories;
 public interface IPostRepository
 {
     /// <summary>
+    /// Gets the adjacent published posts in the same archive, ordered by publication date
+    /// and id. Returns null when the requested post is missing, unpublished or hidden.
+    /// </summary>
+    /// <param name="id">The current post id</param>
+    /// <param name="hiddenPermissions">Permissions that exclude a post</param>
+    Task<(Guid? Previous, Guid? Next)?> GetAdjacent(Guid id, string[] hiddenPermissions = null);
+
+    /// <summary>
     /// Gets the available posts for the specified blog.
     /// </summary>
     /// <param name="blogId">The unique id</param>
