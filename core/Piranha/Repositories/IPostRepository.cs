@@ -20,7 +20,9 @@ public interface IPostRepository
     /// </summary>
     /// <param name="id">The current post id</param>
     /// <param name="hiddenPermissions">Permissions that exclude a post</param>
-    Task<(Guid? Previous, Guid? Next)?> GetAdjacent(Guid id, string[] hiddenPermissions = null);
+    /// <param name="isAuthorized">Optional check that every stored post permission must pass</param>
+    Task<(Guid? Previous, Guid? Next)?> GetAdjacent(Guid id, string[] hiddenPermissions = null,
+        Func<string, Task<bool>> isAuthorized = null);
 
     /// <summary>
     /// Gets the available posts for the specified blog.

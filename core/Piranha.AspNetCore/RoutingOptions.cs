@@ -31,6 +31,11 @@ public sealed class RoutingOptions
     public bool UsePageRouting { get; set; } = true;
 
     /// <summary>
+    /// Gets/sets if routed posts can use HTTP caching. Disable for personalized post pages.
+    /// </summary>
+    public bool UsePostCaching { get; set; } = true;
+
+    /// <summary>
     /// Gets/sets if post routing should be used.
     /// </summary>
     public bool UsePostRouting { get; set; } = true;

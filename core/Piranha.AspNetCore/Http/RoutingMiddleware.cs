@@ -486,6 +486,12 @@ public class RoutingMiddleware : MiddlewareBase
     {
         var headers = context.Response.GetTypedHeaders();
 
+        if (content is PostBase && !_options.UsePostCaching)
+        {
+            headers.CacheControl = new CacheControlHeaderValue { Private = true, NoStore = true };
+            return false;
+        }
+
         if (expires > 0 && content.Published.HasValue)
         {
             _logger?.LogDebug($"Setting HTTP Cache for [{ content.Slug }]");

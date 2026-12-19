@@ -82,9 +82,10 @@ internal sealed class PostService : IPostService
     }
 
     /// <inheritdoc />
-    public async Task<AdjacentPosts> GetAdjacentAsync(Guid id, string[] hiddenPermissions = null)
+    public async Task<AdjacentPosts> GetAdjacentAsync(Guid id, string[] hiddenPermissions = null,
+        Func<string, Task<bool>> isAuthorized = null)
     {
-        var ids = await _repo.GetAdjacent(id, hiddenPermissions).ConfigureAwait(false);
+        var ids = await _repo.GetAdjacent(id, hiddenPermissions, isAuthorized).ConfigureAwait(false);
         if (!ids.HasValue)
         {
             return null;

@@ -37,16 +37,19 @@ public class PostApiController : Controller
     /// </summary>
     [HttpGet]
     [Route("adjacent/{id:Guid}")]
-    public virtual async Task<IActionResult> GetAdjacent(Guid id)
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public virtual async Task<IActionResult> GetAdjacent(Guid id, [FromServices] IAuthorizationPolicyProvider policies)
     {
         if (!Module.AllowAnonymousAccess && !(await _auth.AuthorizeAsync(User, Permissions.Posts)).Succeeded)
         {
             return Unauthorized();
         }
 
-        var hidden = await App.Permissions.GetHiddenPermissionsAsync(async permission =>
-            (await _auth.AuthorizeAsync(User, permission)).Succeeded);
-        var adjacent = await _api.Posts.GetAdjacentAsync(id, hidden);
+        var adjacent = await _api.Posts.GetAdjacentAsync(id, isAuthorized: async permission =>
+        {
+            var policy = await policies.GetPolicyAsync(permission);
+            return policy != null && (await _auth.AuthorizeAsync(User, null, policy)).Succeeded;
+        });
         return adjacent == null ? NotFound() : Json(adjacent);
     }
 

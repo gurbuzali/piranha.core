@@ -17,7 +17,8 @@ builder.AddPiranha(options =>
      */
     options.AddRazorRuntimeCompilation = true;
 
-    options.UseCms();
+    // Adjacent post links depend on the current reader.
+    options.UseCms(routing => routing.UsePostCaching = false);
     options.UseManager();
 
     options.UseFileStorage(naming: Piranha.Local.FileStorageNaming.UniqueFolderNames);

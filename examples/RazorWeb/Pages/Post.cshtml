@@ -1,13 +1,18 @@
 @page
 @using Microsoft.AspNetCore.Authorization
+@inject IAuthorizationPolicyProvider Policies
 @model SinglePostWithComments<StandardPost>
 @{
+    // Also cover direct requests to the Razor page that bypass post routing.
+    ViewContext.HttpContext.Response.Headers["Cache-Control"] = "private, no-store";
     ViewData["Title"] = !string.IsNullOrEmpty(Model.Data.MetaTitle) ? Model.Data.MetaTitle : Model.Data.Title;
     var hasImage = Model.Data.PrimaryImage.HasValue;
     var archive = await WebApp.Api.Pages.GetByIdAsync(Model.Data.BlogId);
-    var hidden = await Piranha.App.Permissions.GetHiddenPermissionsAsync(async permission =>
-        (await Auth.AuthorizeAsync(User, permission)).Succeeded);
-    var adjacent = await WebApp.Api.Posts.GetAdjacentAsync(Model.Data.Id, hidden);
+    var adjacent = await WebApp.Api.Posts.GetAdjacentAsync(Model.Data.Id, isAuthorized: async permission =>
+    {
+        var policy = await Policies.GetPolicyAsync(permission);
+        return policy != null && (await Auth.AuthorizeAsync(User, null, policy)).Succeeded;
+    });
 }
 @section head {
     @WebApp.MetaTags(Model.Data)

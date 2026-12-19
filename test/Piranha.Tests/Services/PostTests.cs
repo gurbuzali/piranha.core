@@ -336,9 +336,11 @@ public class PostTests : BaseTestsAsync
     {
         using var api = CreateApi();
         var date = DateTime.Today.AddDays(-5);
-        var permission = new Security.PermissionItem { Name = "AdjacentMembers" };
+        const string permission = "AdjacentMembers";
+        Assert.DoesNotContain(Piranha.App.Permissions.GetPublicPermissions(), p => p.Name == permission);
         var first = await AddPostAsync(api, "First", date);
-        var restricted = await AddPostAsync(api, "Restricted", date.AddDays(1), permission: permission.Name);
+        var unresolved = await AddPostAsync(api, "Unresolved", date.AddHours(1), permission: "MissingPolicy");
+        var restricted = await AddPostAsync(api, "Restricted", date.AddDays(1), permission: permission);
         var last = await AddPostAsync(api, "Last", date.AddDays(2));
         var draft = await AddPostAsync(api, "Draft", date, draft: true);
         var scheduled = await AddPostAsync(api, "Scheduled", DateTime.Today.AddDays(1));
@@ -348,40 +350,76 @@ public class PostTests : BaseTestsAsync
             .AddAuthorizationCore(options =>
             {
                 options.AddPolicy(WebApi.Permissions.Posts, p => p.RequireClaim("ReadPosts"));
-                options.AddPolicy(permission.Name, p => p.RequireClaim(permission.Name));
+                options.AddPolicy(permission, p => p.RequireClaim(permission));
             })
             .BuildServiceProvider();
+        var policies = services.GetRequiredService<IAuthorizationPolicyProvider>();
         var controller = new WebApi.PostApiController(api, services.GetRequiredService<IAuthorizationService>())
         {
             ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
         };
-        Piranha.App.Permissions["App"].Add(permission);
-        try
+        Assert.IsType<UnauthorizedResult>(await controller.GetAdjacent(first.Id, policies));
+        var identity = new ClaimsIdentity();
+        identity.AddClaim(new Claim("ReadPosts", "true"));
+        controller.HttpContext.User = new ClaimsPrincipal(identity);
+        foreach (var id in new[] { Guid.NewGuid(), POST_1_ID, draft.Id, scheduled.Id, restricted.Id, unresolved.Id })
         {
-            Assert.IsType<UnauthorizedResult>(await controller.GetAdjacent(first.Id));
-            var identity = new ClaimsIdentity();
-            identity.AddClaim(new Claim("ReadPosts", "true"));
-            controller.HttpContext.User = new ClaimsPrincipal(identity);
-            foreach (var id in new[] { Guid.NewGuid(), POST_1_ID, draft.Id, scheduled.Id, restricted.Id })
-            {
-                Assert.IsType<NotFoundResult>(await controller.GetAdjacent(id));
-            }
-
-            var response = Assert.IsType<JsonResult>(await controller.GetAdjacent(first.Id));
-            var adjacent = Assert.IsType<AdjacentPosts>(response.Value);
-            Assert.Null(adjacent.Previous);
-            Assert.Equal(last.Id, adjacent.Next.Id);
-            Assert.Empty(adjacent.Next.Blocks);
-            var reverse = await api.Posts.GetAdjacentAsync(last.Id, new[] { permission.Name });
-            Assert.Equal(first.Id, reverse.Previous.Id);
-
-            identity.AddClaim(new Claim(permission.Name, "true"));
-            response = Assert.IsType<JsonResult>(await controller.GetAdjacent(first.Id));
-            Assert.Equal(restricted.Id, Assert.IsType<AdjacentPosts>(response.Value).Next.Id);
+            Assert.IsType<NotFoundResult>(await controller.GetAdjacent(id, policies));
         }
-        finally
+
+        var response = Assert.IsType<JsonResult>(await controller.GetAdjacent(first.Id, policies));
+        var adjacent = Assert.IsType<AdjacentPosts>(response.Value);
+        Assert.Null(adjacent.Previous);
+        Assert.Equal(last.Id, adjacent.Next.Id);
+        Assert.Empty(adjacent.Next.Blocks);
+        var reverse = await api.Posts.GetAdjacentAsync(last.Id, new[] { permission, "MissingPolicy" });
+        Assert.Equal(first.Id, reverse.Previous.Id);
+
+        identity.AddClaim(new Claim(permission, "true"));
+        response = Assert.IsType<JsonResult>(await controller.GetAdjacent(first.Id, policies));
+        Assert.Equal(restricted.Id, Assert.IsType<AdjacentPosts>(response.Value).Next.Id);
+    }
+
+    [Fact]
+    public async Task AdjacentLinksAreRecomputedForEachReaderWithPostCachingConfigured()
+    {
+        using var api = CreateApi();
+        var date = DateTime.Today.AddDays(-5);
+        var first = await AddPostAsync(api, "First", date);
+        var restricted = await AddPostAsync(api, "Restricted", date.AddDays(1), permission: "Member");
+        var last = await AddPostAsync(api, "Last", date.AddDays(2));
+        var site = new Site();
+        var options = new Piranha.AspNetCore.RoutingOptions();
+        var middleware = new Piranha.AspNetCore.Http.RoutingMiddleware(
+            _ => Task.CompletedTask, Microsoft.Extensions.Options.Options.Create(options));
+
+        // Use the validators a publicly cached version of this post would have returned.
+        var original = new DefaultHttpContext();
+        Assert.False(middleware.HandleCache(original, site, first, 10));
+        Assert.True(original.Response.GetTypedHeaders().CacheControl.Public);
+        options.UsePostCaching = false;
+
+        foreach (var member in new[] { true, false })
         {
-            Piranha.App.Permissions["App"].Remove(permission);
+            var context = new DefaultHttpContext();
+            if (member)
+            {
+                context.User = new ClaimsPrincipal(new ClaimsIdentity(new[] { new Claim("Member", "true") }));
+            }
+            context.Request.Headers["If-None-Match"] = original.Response.Headers["ETag"];
+            context.Request.Headers["If-Modified-Since"] = original.Response.Headers["Last-Modified"];
+
+            Assert.False(middleware.HandleCache(context, site, first, 10));
+            Assert.Equal(StatusCodes.Status200OK, context.Response.StatusCode);
+            var headers = context.Response.GetTypedHeaders();
+            Assert.True(headers.CacheControl.Private);
+            Assert.True(headers.CacheControl.NoStore);
+            Assert.Null(headers.ETag);
+            Assert.Null(headers.LastModified);
+
+            var adjacent = await api.Posts.GetAdjacentAsync(first.Id, isAuthorized: permission =>
+                Task.FromResult(context.User.HasClaim(permission, "true")));
+            Assert.Equal(member ? restricted.Id : last.Id, adjacent.Next.Id);
         }
     }
 

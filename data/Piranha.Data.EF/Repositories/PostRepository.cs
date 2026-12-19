@@ -32,7 +32,8 @@ internal class PostRepository : IPostRepository
     }
 
     /// <inheritdoc />
-    public async Task<(Guid? Previous, Guid? Next)?> GetAdjacent(Guid id, string[] hiddenPermissions = null)
+    public async Task<(Guid? Previous, Guid? Next)?> GetAdjacent(Guid id, string[] hiddenPermissions = null,
+        Func<string, Task<bool>> isAuthorized = null)
     {
         var now = DateTime.Now;
         var visible = _db.Posts.AsNoTracking()
@@ -41,6 +42,32 @@ internal class PostRepository : IPostRepository
         if (hiddenPermissions != null && hiddenPermissions.Length > 0)
         {
             visible = visible.Where(p => !p.Permissions.Any(x => hiddenPermissions.Contains(x.Permission)));
+        }
+
+        if (isAuthorized != null)
+        {
+            // Only fetch distinct policy names. Unknown or newly added permissions
+            // must not grant access between this query and the neighbour lookup.
+            var archive = visible.Where(p => p.Id == id).Select(p => p.BlogId);
+            var permissions = await visible.Where(p => archive.Contains(p.BlogId))
+                .SelectMany(p => p.Permissions)
+                .Select(x => x.Permission)
+                .Distinct()
+                .ToListAsync()
+                .ConfigureAwait(false);
+
+            var allowed = new List<string>();
+            foreach (var permission in permissions)
+            {
+                if (!string.IsNullOrWhiteSpace(permission) && await isAuthorized(permission).ConfigureAwait(false))
+                {
+                    allowed.Add(permission);
+                }
+            }
+
+            visible = allowed.Count == 0
+                ? visible.Where(p => !p.Permissions.Any())
+                : visible.Where(p => !p.Permissions.Any(x => !allowed.Contains(x.Permission)));
         }
 
         // Keep both comparisons in SQL so the provider uses the same id order for filtering and sorting.
