@@ -47,6 +47,13 @@ public class UI : BaseTests
     }
 
     [Fact]
+    public void FirstParagraphPreservesNewlineBeforeClassAttribute() {
+        var str = "<p\nclass=\"intro\">First</p><p>Next paragraph</p>";
+
+        Assert.Equal("<p\nclass=\"intro\">First</p>", Piranha.Utils.FirstParagraph(str));
+    }
+
+    [Fact]
     public void FirstParagraphSkipsPreformattedText() {
         var str = "<pre>Code</pre>\n<p>First</p>";
 
