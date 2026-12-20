@@ -73,4 +73,11 @@ app.UsePiranha(options =>
     options.UseIdentity();
 });
 
+// Opt in only for disposable example databases.
+if (app.Configuration.GetValue<bool>("SeedExampleContent"))
+{
+    using var scope = app.Services.CreateScope();
+    await MvcWeb.Seed.RunAsync(scope.ServiceProvider.GetRequiredService<IApi>());
+}
+
 app.Run();
