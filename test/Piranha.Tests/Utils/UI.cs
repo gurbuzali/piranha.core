@@ -40,6 +40,20 @@ public class UI : BaseTests
     }
 
     [Fact]
+    public void FirstParagraphMultilineString() {
+        var str = "<p class=\"intro\">First line\nsecond line</p><p>Next paragraph</p>";
+
+        Assert.Equal("<p class=\"intro\">First line\nsecond line</p>", Piranha.Utils.FirstParagraph(str));
+    }
+
+    [Fact]
+    public void FirstParagraphSkipsPreformattedText() {
+        var str = "<pre>Code</pre>\n<p>First</p>";
+
+        Assert.Equal("<p>First</p>", Piranha.Utils.FirstParagraph(str));
+    }
+
+    [Fact]
     public void NoFirstParagraphString() {
         var str = "First,Second,Third";
 
@@ -54,6 +68,13 @@ public class UI : BaseTests
     }
 
     [Fact]
+    public void FirstParagraphMultilineMarkdown() {
+        Extend.Fields.MarkdownField field = "First line\nsecond line\n\nNext paragraph";
+
+        Assert.Equal("<p>First line\nsecond line</p>", Piranha.Utils.FirstParagraph(field));
+    }
+
+    [Fact]
     public void NoFirstParagraphMarkdown() {
         Extend.Fields.MarkdownField field = "";
 
@@ -65,6 +86,13 @@ public class UI : BaseTests
         Extend.Fields.HtmlField field = "<p>First</p><p>Second</p><p>Third</p>";
 
         Assert.Equal("<p>First</p>", Piranha.Utils.FirstParagraph(field));
+    }
+
+    [Fact]
+    public void FirstParagraphMultilineHtml() {
+        Extend.Fields.HtmlField field = "<p>First line\r\n<em>second line</em></p><p>Next paragraph</p>";
+
+        Assert.Equal("<p>First line\r\n<em>second line</em></p>", Piranha.Utils.FirstParagraph(field));
     }
 
     [Fact]

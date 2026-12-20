@@ -804,10 +804,7 @@ public static class Utils
     /// <returns>The first paragraph</returns>
     public static string FirstParagraph(string str)
     {
-        Regex reg = new Regex("<p[^>]*>.*?</p>");
-        var matches = reg.Matches(str);
-
-        return matches.Count > 0 ? matches[0].Value : "";
+        return Regex.Match(str, @"<p(?:\s[^>]*)?>.*?</p>", RegexOptions.Singleline).Value;
     }
 
     /// <summary>
@@ -817,10 +814,7 @@ public static class Utils
     /// <returns>The first paragraph</returns>
     public static string FirstParagraph(Extend.Fields.MarkdownField md)
     {
-        Regex reg = new Regex("<p[^>]*>.*?</p>");
-        var matches = reg.Matches(md.ToHtml());
-
-        return matches.Count > 0 ? matches[0].Value : "";
+        return FirstParagraph(md.ToHtml());
     }
 
     /// <summary>
@@ -830,10 +824,7 @@ public static class Utils
     /// <returns>The first paragraph</returns>
     public static string FirstParagraph(Extend.Fields.HtmlField html)
     {
-        Regex reg = new Regex("<p[^>]*>.*?</p>");
-        var matches = reg.Matches(html.Value);
-
-        return matches.Count > 0 ? matches[0].Value : "";
+        return FirstParagraph(html.Value);
     }
 
     /// <summary>
