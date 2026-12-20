@@ -20,7 +20,7 @@
     <div class="dimmer"></div>
     <div class="container text-center">
         <h1>@Model.Title</h1>
-        <p class="lead">Posts on this page: @posts</p>
+        <p class="lead">@posts @(posts == 1 ? "post" : "posts") on this page</p>
         @if (!string.IsNullOrWhiteSpace(Model.Excerpt))
         {
             <div class="row justify-content-center">
